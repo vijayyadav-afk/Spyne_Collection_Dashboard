@@ -1054,8 +1054,12 @@ function mkTable(id,getRows,cols,foot){
   function draw(){
     const rows=[...getRows()];
     const k=st.k,dir=st.asc?1:-1;
+    /* main column first; ties go to the biggest outstanding, then the customer name A-Z */
     rows.sort((a,b)=>{const A=a[k],B=b[k];
-      return (typeof A==='string')?dir*A.localeCompare(B):dir*((A||0)-(B||0));});
+      const d=(typeof A==='string')?dir*A.localeCompare(B):dir*((A||0)-(B||0));
+      if(d)return d;
+      if(k!=='inr'&&(b.inr||0)!==(a.inr||0))return(b.inr||0)-(a.inr||0);
+      return String(a.cust||'').localeCompare(String(b.cust||''),undefined,{sensitivity:'base'})||String(a.invNo||'').localeCompare(String(b.invNo||''));});
     tbl.querySelector('tbody').innerHTML=rows.length?rows.map(r=>'<tr>'+cols.map(c=>
       `<td class="${c.cls||''}" ${c.title?`title="${esc(r[c.k])}"`:''} ${c.style?`style="${c.style(r)}"`:''}>${c.f(r)}</td>`
       ).join('')+'</tr>').join('')
