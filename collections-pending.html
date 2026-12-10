@@ -154,6 +154,13 @@
   .vcol .vb.stk .vseg{min-height:2px;display:flex;align-items:center;justify-content:center;color:#fff;font-size:9.5px;font-weight:700;line-height:1;white-space:nowrap;border-top:1px solid rgba(255,255,255,.35)}
   .vcol .vb.stk .vseg:first-child{border-top:0}
   .vcol .vb.stk .vseg span{text-shadow:0 1px 2px rgba(0,0,0,.5)}
+  #vtip{position:fixed;z-index:300;display:none;background:var(--card);color:var(--ink);border:1px solid var(--line);border-radius:8px;box-shadow:0 8px 24px rgba(0,0,0,.3);padding:8px 10px;font-size:11.5px;pointer-events:none;min-width:170px}
+  #vtip b{display:block;margin-bottom:2px}
+  #vtip .vt-tot{color:var(--ink2);margin-bottom:5px;font-weight:600}
+  #vtip div:not(.vt-tot){display:flex;align-items:center;gap:6px;padding:1px 0}
+  #vtip i{width:9px;height:9px;border-radius:3px;display:inline-block}
+  #vtip span{flex:1}
+  #vtip em{font-style:normal;font-weight:650;font-variant-numeric:tabular-nums}
   .vkey{display:inline-flex;gap:12px;align-items:center;margin-right:14px;font-size:11px;color:var(--ink2)}
   .vkey i{display:inline-block;width:10px;height:10px;border-radius:3px;margin-right:5px;vertical-align:-1px}
   .vlabs{display:flex;gap:5px;min-width:100%;height:32px;margin-top:4px}
@@ -945,6 +952,20 @@ function pieProduct(pieEl,lgEl,rows,activeProduct){
      </div>`).join(''):'<span class="muted">No data.</span>';
   if(onClick)el.querySelectorAll('.hbar').forEach(b=>b.onclick=()=>onClick(b.dataset.k));
 }
+/* a block shows its number only when it is tall enough to hold it; the hover card lists every number */
+function vFit(el){el.querySelectorAll('.vseg').forEach(s=>{const sp=s.firstElementChild;if(sp)sp.style.display=s.offsetHeight>=11?'':'none';});}
+window.addEventListener('resize',()=>{const e=document.getElementById('b-pend-spoc');if(e)vFit(e);});
+(function(){
+  const tip=document.createElement('div');tip.id='vtip';document.body.appendChild(tip);
+  const zf=()=>parseFloat(getComputedStyle(document.documentElement).zoom)||1;
+  document.addEventListener('mousemove',e=>{
+    const c=e.target.closest&&e.target.closest('.vcol[data-tip]');
+    if(!c){tip.style.display='none';return;}
+    let d;try{d=JSON.parse(c.dataset.tip);}catch(x){tip.style.display='none';return;}
+    tip.innerHTML='<b>'+esc(d.k)+'</b><div class="vt-tot">Total '+esc(d.t)+'</div>'+d.p.slice().reverse().map(([n,col,a])=>`<div><i style="background:${col}"></i><span>${esc(n)}</span><em>${esc(a)}</em></div>`).join('');
+    tip.style.display='block';const Z=zf(),w=tip.offsetWidth*Z;
+    tip.style.left=Math.min(e.clientX+14,innerWidth-w-8)/Z+'px';tip.style.top=Math.max(6,e.clientY-tip.offsetHeight*Z-10)/Z+'px';});
+})();
 const SEG_ORDER=['Payment Will Receive','Invoice on hold','Invoice Need To Be Change','Need To Send Legal','Invoice Write Off','__other','__none'];   /* bottom to top */
 const segName=k=>k==='__other'?'Other remark':k==='__none'?'No remark':k;
 const SEG_COL={'Payment Will Receive':'#2fb88f','Invoice on hold':'#4f7cf0','Invoice Need To Be Change':'#f0b429','Need To Send Legal':'#f08a4b','Invoice Write Off':'#e5566f','__other':'#9b6fd8','__none':'#a7b1c2'};
@@ -958,12 +979,13 @@ function vCols(el,items,fmt,onClick,activeKey,segs){
       const h=Math.max(1,86*v/max),sg=(segs&&segs[k])||{};
       const parts=SEG_ORDER.filter(s=>sg[s]>0);
       const tip=parts.map(s=>segName(s)+' '+fmt(sg[s])).join(' · ');
-      return `<div class="vcol ${isOn(activeKey,k)?'hit':''}" data-k="${esc(k)}" title="${esc(k)} · total ${fmt(v)}${tip?' — '+esc(tip):''}"
+      return `<div class="vcol ${isOn(activeKey,k)?'hit':''}" data-k="${esc(k)}" data-tip="${esc(JSON.stringify({k:k,t:fmt(v),p:parts.map(s=>[segName(s),segColor(s),fmt(sg[s])])}))}"
             ${onClick?'style="cursor:pointer"':''}>
          <span class="vv" style="bottom:calc(${h}% + 3px)">${fmt(v)}</span>
-         <div class="vb${segs?' stk':''}" style="height:${h}%">${segs?parts.slice().reverse().map(s=>`<div class="vseg" style="flex:${sg[s]};background:${segColor(s)}">${86*sg[s]/max>=9?`<span>${fmt(sg[s])}</span>`:''}</div>`).join(''):''}</div></div>`;}).join('')+'</div>'+
+         <div class="vb${segs?' stk':''}" style="height:${h}%">${segs?parts.slice().reverse().map(s=>`<div class="vseg" style="flex:${sg[s]};background:${segColor(s)}"><span>${fmt(sg[s])}</span></div>`).join(''):''}</div></div>`;}).join('')+'</div>'+
     '<div class="vlabs">'+items.map(([k],i)=>
       `<div class="vlab ${i%2?'low':''} ${isOn(activeKey,k)?'on':''}" title="${esc(k)}">${esc(k)}</div>`).join('')+'</div>';
+  vFit(el);
   if(onClick)el.querySelectorAll('.vcol').forEach(c=>c.onclick=()=>onClick(c.dataset.k));
 }
 function plainBars(el,items,fmt,color){
