@@ -150,6 +150,12 @@
   .vcol .vv{position:absolute;top:auto;font-size:10.5px;font-weight:600;color:var(--ink2);white-space:nowrap;font-variant-numeric:tabular-nums}
   .vcol .vb{width:72%;background:linear-gradient(0deg,var(--bar2),var(--bar2-lt));min-height:2px;border-radius:5px 5px 0 0}
   .vcol.hit .vb{outline:2px solid var(--b3);outline-offset:1px}
+  .vcol .vb.stk{display:flex;flex-direction:column;overflow:hidden;background:none}
+  .vcol .vb.stk .vrest{min-height:1px;background:linear-gradient(0deg,var(--bar2),var(--bar2-lt))}
+  .vcol .vb.stk .vpwr{min-height:2px;background:linear-gradient(0deg,var(--b1),var(--bar1-lt));display:flex;align-items:center;justify-content:center;color:#fff;font-size:9.5px;font-weight:700;line-height:1;white-space:nowrap}
+  .vcol .vb.stk .vpwr span{text-shadow:0 1px 2px rgba(0,0,0,.45)}
+  .vkey{display:inline-flex;gap:12px;align-items:center;margin-right:14px;font-size:11px;color:var(--ink2)}
+  .vkey i{display:inline-block;width:10px;height:10px;border-radius:3px;margin-right:5px;vertical-align:-1px}
   .vlabs{display:flex;gap:5px;min-width:100%;height:32px;margin-top:4px}
   .vlab{flex:1 0 24px;text-align:center;font-size:10px;color:var(--ink3);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
   .vlab.low{transform:translateY(15px)}
@@ -478,7 +484,7 @@
     </div>
   </div>
   <div class="card">
-    <header><h2>Outstanding by SPOC</h2><span class="cap">click to filter</span></header>
+    <header><h2>Outstanding by SPOC</h2><span class="cap"><span class="vkey"><span><i style="background:var(--bar2)"></i>Total outstanding</span><span><i style="background:var(--b1)"></i>Payment will receive</span></span>click to filter</span></header>
     <div class="pad"><div id="b-pend-spoc"></div></div>
   </div>
   </section>
@@ -939,15 +945,17 @@ function pieProduct(pieEl,lgEl,rows,activeProduct){
      </div>`).join(''):'<span class="muted">No data.</span>';
   if(onClick)el.querySelectorAll('.hbar').forEach(b=>b.onclick=()=>onClick(b.dataset.k));
 }
-function vCols(el,items,fmt,onClick,activeKey){
+function vCols(el,items,fmt,onClick,activeKey,sub){
   const max=Math.max(1,...items.map(i=>i[1]));
   el.className='vchart';
   if(!items.length){el.innerHTML='<span class="muted">No data.</span>';return;}
-  el.innerHTML='<div class="vcols">'+items.map(([k,v])=>
-      `<div class="vcol ${isOn(activeKey,k)?'hit':''}" data-k="${esc(k)}" title="${esc(k)} · ${fmt(v)}"
+  /* sub = amount per bar that is "Payment will receive": drawn as a blue block at the foot of the same bar */
+  el.innerHTML='<div class="vcols">'+items.map(([k,v])=>{
+      const p=Math.min(v,Math.max(0,(sub&&sub[k])||0)),h=Math.max(1,86*v/max),ph=86*p/max;
+      return `<div class="vcol ${isOn(activeKey,k)?'hit':''}" data-k="${esc(k)}" title="${esc(k)} · total ${fmt(v)}${sub?' · payment will receive '+fmt(p):''}"
             ${onClick?'style="cursor:pointer"':''}>
-         <span class="vv" style="bottom:calc(${Math.max(1,86*v/max)}% + 3px)">${fmt(v)}</span>
-         <div class="vb" style="height:${Math.max(1,86*v/max)}%"></div></div>`).join('')+'</div>'+
+         <span class="vv" style="bottom:calc(${h}% + 3px)">${fmt(v)}</span>
+         <div class="vb${sub?' stk':''}" style="height:${h}%">${sub&&p>0&&p<v?`<div class="vrest" style="flex:${v-p}"></div>`:''}${sub&&p>0?`<div class="vpwr" style="flex:${p}">${ph>=14?`<span>${fmt(p)}</span>`:''}</div>`:''}</div></div>`;}).join('')+'</div>'+
     '<div class="vlabs">'+items.map(([k],i)=>
       `<div class="vlab ${i%2?'low':''} ${isOn(activeKey,k)?'on':''}" title="${esc(k)}">${esc(k)}</div>`).join('')+'</div>';
   if(onClick)el.querySelectorAll('.vcol').forEach(c=>c.onclick=()=>onClick(c.dataset.k));
@@ -1171,8 +1179,9 @@ function renderPend(){
   remarkHub(document.getElementById('hub-rem'),viewExcept('remark'),F.remark);
   hBars(document.getElementById('b-pend-am'),groupSum(v,'am','inr'),lakh,
     k=>{F.am.has(k)?F.am.delete(k):F.am.add(k);syncFilters();renderAll();},F.am);
+  const pwr={};v.forEach(r=>{if(remKey(r)==='Payment Will Receive'){const k=r.spoc||'—';pwr[k]=(pwr[k]||0)+r.inr;}});
   vCols(document.getElementById('b-pend-spoc'),groupSum(v,'spoc','inr',18),lakh,
-    k=>{F.spoc.has(k)?F.spoc.delete(k):F.spoc.add(k);syncFilters();renderAll();},F.spoc);
+    k=>{F.spoc.has(k)?F.spoc.delete(k):F.spoc.add(k);syncFilters();renderAll();},F.spoc,pwr);
   document.getElementById('cap-pend').innerHTML=
     `${v.length} of ${ALL.length} lines · <b>${short(tot)}</b>`;
 }
