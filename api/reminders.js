@@ -7,8 +7,8 @@
 //
 // Only emails in REMINDER_SENDERS (comma list; OWNER is always allowed) may send.
 // Environment (Vercel):
-//   ZOHO_CLIENT_ID, ZOHO_CLIENT_SECRET, ZOHO_REFRESH_TOKEN, ZOHO_ORG_ID, ZOHO_DC (com|in|eu|com.au, default com)
-//     scope: ZohoBooks.invoices.READ
+//   ZOHO_CLIENT_ID, ZOHO_CLIENT_SECRET, ZOHO_REFRESH_TOKEN, ZOHO_DC (default com)
+//     scope: ZohoBooks.invoices.READ. One token covers both orgs (India 676038021, US 800867234; see ZOHO_ORGS).
 //   GMAIL_CLIENT_ID, GMAIL_CLIENT_SECRET, GMAIL_REFRESH_TOKEN  (refresh token of the sending mailbox, scope gmail.send)
 //   GMAIL_SENDER (default finance@spyne.ai), GMAIL_FROM_NAME (default "Spyne Finance")
 import { cookieEmail, verifyGoogleToken, getJwks, GOOGLE_CLIENT_ID, ALLOWED_DOMAIN } from './_sess.js';
@@ -92,7 +92,14 @@ async function readLog() {
 
 // ---------- Zoho Books (PDF + payment link) ----------
 const dc = () => env('ZOHO_DC') || 'com';
-const zohoReady = () => !!(env('ZOHO_CLIENT_ID') && env('ZOHO_CLIENT_SECRET') && env('ZOHO_REFRESH_TOKEN') && env('ZOHO_ORG_ID'));
+// Two Zoho Books orgs (not secrets): the sheet's Entity Name says which one holds an invoice. Same data centre (.com).
+const ZOHO_ORGS = { india: '676038021', us: '800867234' };
+const orgFor = (entity) => {
+  const o = ZOHO_ORGS[String(entity || '').trim().toLowerCase()];
+  if (!o) throw new Error('unknown Zoho org for entity "' + entity + '" (expected India or US)');
+  return o;
+};
+const zohoReady = () => !!(env('ZOHO_CLIENT_ID') && env('ZOHO_CLIENT_SECRET') && env('ZOHO_REFRESH_TOKEN'));
 let zTok = { v: '', exp: 0 };
 async function zohoToken() {
   if (zTok.v && Date.now() < zTok.exp - 60000) return zTok.v;
@@ -102,22 +109,23 @@ async function zohoToken() {
   zTok = { v: j.access_token, exp: Date.now() + (j.expires_in || 3600) * 1000 };
   return zTok.v;
 }
-async function zohoFetch(path, extra) {
+async function zohoFetch(path, org, extra) {
   const sep = path.includes('?') ? '&' : '?';
-  return fetch('https://www.zohoapis.' + dc() + '/books/v3' + path + sep + 'organization_id=' + env('ZOHO_ORG_ID') + (extra || ''), {
+  return fetch('https://www.zohoapis.' + dc() + '/books/v3' + path + sep + 'organization_id=' + org + (extra || ''), {
     headers: { Authorization: 'Zoho-oauthtoken ' + (await zohoToken()) },
   });
 }
-async function zohoJson(path) {
-  const r = await zohoFetch(path);
+async function zohoJson(path, org) {
+  const r = await zohoFetch(path, org);
   const j = await r.json().catch(() => ({}));
   if (!r.ok || (j.code !== undefined && j.code !== 0)) throw new Error('Zoho: ' + (j.message || r.status));
   return j;
 }
 const b64 = (bytes) => { let s = ''; for (let i = 0; i < bytes.length; i += 0x8000) s += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000)); return btoa(s); };
 // Zoho invoice id, live balance, payment link and (optionally) the PDF for one invoice number.
-async function zohoInvoice(number, wantPdf, wantLink) {
-  const list = await zohoJson('/invoices?invoice_number=' + encodeURIComponent(number));
+async function zohoInvoice(number, entity, wantPdf, wantLink) {
+  const org = orgFor(entity);
+  const list = await zohoJson('/invoices?invoice_number=' + encodeURIComponent(number), org);
   const inv = (list.invoices || []).find((x) => x.invoice_number === number);
   if (!inv) throw new Error(number + ': not found in Zoho Books');
   if (!(inv.balance > 0) || ['paid', 'void', 'draft'].includes(inv.status)) throw new Error(number + ': Zoho shows ' + inv.status + ', balance ' + inv.balance);
@@ -125,13 +133,13 @@ async function zohoInvoice(number, wantPdf, wantLink) {
   if (wantLink) {
     try {
       const exp = new Date(Date.now() + 30 * 86400000).toISOString().slice(0, 10);
-      const pl = await zohoJson('/share/paymentlink?transaction_id=' + inv.invoice_id + '&transaction_type=invoice&link_type=public&expiry_time=' + exp);
+      const pl = await zohoJson('/share/paymentlink?transaction_id=' + inv.invoice_id + '&transaction_type=invoice&link_type=public&expiry_time=' + exp, org);
       link = (pl.data && pl.data.payment_link) || pl.payment_link || '';
     } catch (e) { /* payment links may be off for this org; fall back to the invoice view link */ }
-    if (!link) { try { link = ((await zohoJson('/invoices/' + inv.invoice_id)).invoice || {}).invoice_url || ''; } catch (e) { /* none */ } }
+    if (!link) { try { link = ((await zohoJson('/invoices/' + inv.invoice_id, org)).invoice || {}).invoice_url || ''; } catch (e) { /* none */ } }
   }
   if (wantPdf) {
-    const r = await zohoFetch('/invoices/' + inv.invoice_id, '&accept=pdf');
+    const r = await zohoFetch('/invoices/' + inv.invoice_id, org, '&accept=pdf');
     if (!r.ok) throw new Error(number + ': could not download the PDF (' + r.status + ')');
     pdf = new Uint8Array(await r.arrayBuffer());
   }
@@ -304,7 +312,7 @@ export default async function handler(request) {
       let bytes = 0;
       const attachments = [];
       for (const r of mine) {
-        const z = zohoReady() ? await zohoInvoice(r.invoice, !!body.attachPdf && !dry, !!body.paymentLinks) : { balance: r.balance, currency: r.currency, link: '', pdf: null };
+        const z = zohoReady() ? await zohoInvoice(r.invoice, r.entity, !!body.attachPdf && !dry, !!body.paymentLinks) : { balance: r.balance, currency: r.currency, link: '', pdf: null };
         items.push({ number: r.invoice, dueDate: r.dueDate, balance: z.balance, currency: z.currency || r.currency, link: z.link, hasPdf: !!body.attachPdf });
         if (z.pdf) { bytes += z.pdf.length; attachments.push({ name: r.invoice.replace(/[^A-Za-z0-9._-]/g, '_') + '.pdf', bytes: z.pdf }); }
       }
