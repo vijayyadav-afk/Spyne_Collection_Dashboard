@@ -80,14 +80,28 @@
     <div class="row" style="margin-bottom:10px">
       <input type="text" id="q" placeholder="Search customer / invoice / CSM" size="30">
       <select id="fCsm"><option value="">All CSMs</option></select>
+      <select id="fRag"><option value="">All RAG</option></select>
       <select id="fBucket"><option value="">All buckets</option></select>
+      <select id="fStatus"><option value="">All invoice status</option></select>
       <select id="fCur"><option value="">All currencies</option></select>
       <label><input type="checkbox" id="fHide" checked> Hide customers with no email</label>
       <button class="sec" id="selVis">Select visible</button>
       <button class="sec" id="selNone">Clear</button>
       <span class="muted" id="count"></span>
     </div>
-    <div class="tw"><table><thead><tr id="thead"></tr></thead><tbody id="tb"></tbody></table></div>
+    <div class="row" style="margin-bottom:10px;padding:8px 10px;border:1px dashed var(--line);border-radius:8px">
+      <b>Auto-select from uploaded list</b>
+      <input type="file" id="upl" accept=".csv,.xlsx,.xls">
+      <span class="muted">A CSV or Excel file with a column named <b>customer_name</b> (the first column is used if there isn't one).</span>
+      <div id="uplMsg" class="muted" style="width:100%"></div>
+    </div>
+    <div class="row" style="margin-bottom:8px">
+      <button class="sec" data-tab="cust" id="tabCust">By Customer</button>
+      <button class="sec" data-tab="inv" id="tabInv">By Invoice</button>
+      <button class="sec" data-tab="log" id="tabLog">Sent Log</button>
+      <span class="muted" id="tabNote">One consolidated email per customer with all outstanding invoices.</span>
+    </div>
+    <div class="tw" id="tw"><table><thead><tr id="thead"></tr></thead><tbody id="tb"></tbody></table></div>
     <div class="row" style="margin-top:12px">
       <button id="bPrev" disabled>Preview emails</button>
       <button id="bSend" disabled>Send</button>
@@ -98,6 +112,7 @@
   <div id="out"></div>
 </div>
 <script src="https://accounts.google.com/gsi/client" async defer></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js" defer></script>
 <script>
 /* Auth: same Google sign-in and signed session cookie as the other dashboards. */
 const CLIENT_ID='706399438904-1ijn6ih2tq6svot6iguosob7nf68no5o.apps.googleusercontent.com';
@@ -135,11 +150,14 @@ async function load(){
 }
 function build(){
   const m=new Map();
-  DATA.rows.forEach(r=>{let c=m.get(r.ent);if(!c){c={ent:r.ent,customer:r.customer,csm:r.csm,invoices:[],to:new Set(),autopay:r.autopay,totals:{},aging:0};m.set(r.ent,c);}
-    c.invoices.push(r);r.to.forEach(e=>c.to.add(e));c.totals[r.currency]=(c.totals[r.currency]||0)+r.balance;c.aging=Math.max(c.aging,r.daysOver);});
+  const RAGSEV={red:3,amber:2,yellow:2,green:1};
+  DATA.rows.forEach(r=>{let c=m.get(r.ent);if(!c){c={ent:r.ent,customer:r.customer,csm:r.csm,rag:'',invoices:[],to:new Set(),cc:new Set(),csmEmail:new Set(),autopay:r.autopay,totals:{},aging:0};m.set(r.ent,c);}
+    c.invoices.push(r);r.to.forEach(e=>c.to.add(e));r.cc.forEach(e=>c.cc.add(e));(r.csmEmail||[]).forEach(e=>c.csmEmail.add(e));
+    if((RAGSEV[(r.rag||'').toLowerCase()]||0)>(RAGSEV[(c.rag||'').toLowerCase()]||0))c.rag=r.rag;
+    c.totals[r.currency]=(c.totals[r.currency]||0)+r.balance;c.aging=Math.max(c.aging,r.daysOver);});
   CUST=[...m.values()];
   const fill=(id,vals)=>{const s=$(id),first=s.options[0].outerHTML;s.innerHTML=first+[...new Set(vals)].filter(Boolean).sort().map(v=>'<option>'+esc(v)+'</option>').join('');};
-  fill('fCsm',CUST.map(c=>c.csm));fill('fBucket',DATA.rows.map(r=>r.bucket));fill('fCur',DATA.rows.map(r=>r.currency));
+  fill('fCsm',CUST.map(c=>c.csm));fill('fRag',DATA.rows.map(r=>r.rag));fill('fBucket',DATA.rows.map(r=>r.bucket));fill('fStatus',DATA.rows.map(r=>r.status));fill('fCur',DATA.rows.map(r=>r.currency));
   $('bd').textContent=DATA.blockDays;
   $('fromSel').innerHTML=(DATA.senders||[DATA.from]).map(s=>'<option'+(s===DATA.from?' selected':'')+'>'+esc(s)+'</option>').join('');
   $('finLbl').textContent=$('fromSel').value;$('meLbl').textContent=DATA.me;
@@ -151,41 +169,85 @@ function build(){
   $('warn').hidden=!w.length;$('warn').innerHTML=w.map(x=>'<div class="warn">'+esc(x)+'</div>').join('');
   render();
 }
-const COLS=[['','sel'],['Customer','customer'],['Email','email'],['CSM','csm'],['# Inv','n'],['Outstanding','bal'],['Max aging (d)','aging'],['Last reminder','last']];
+const COLS=[['','sel'],['Customer','customer'],['Email','email'],['CSM','csm'],['RAG','rag'],['# Invoices','n'],['Outstanding (FC)','bal'],['Max aging (days)','aging'],['CSM email','csmEmail'],['Customer CC','cc'],['Last reminder','last']];
+const ICOLS=[['','sel'],['Customer','customer'],['Invoice','invoice'],['Status','status'],['Due date','due'],['Days overdue','aging'],['Bucket','bucket'],['Balance','bal'],['RAG','rag']];
+let TAB='cust';
+const RAGCLS=r=>({red:'bad',amber:'warn',yellow:'warn',green:'ok'}[(r||'').toLowerCase()]||'muted');
 const isSub=()=>$('tpl').value==='subscription';
 function lastOf(c){const l=DATA.log['ent:'+c.ent+':'+$('tpl').value];return l&&l.ok?l:null;}
 /* Friendly / Urgent / Final go to customers who are NOT on auto-pay; Subscription Invoice goes only to auto-pay customers. */
 const wrongKind=c=>isSub()?!c.autopay:c.autopay;
 function visible(){
-  const q=$('q').value.toLowerCase(),csm=$('fCsm').value,bk=$('fBucket').value,cu=$('fCur').value,hide=$('fHide').checked;
+  const q=$('q').value.toLowerCase(),csm=$('fCsm').value,bk=$('fBucket').value,cu=$('fCur').value,hide=$('fHide').checked,rg=$('fRag').value,st=$('fStatus').value;
   let v=CUST.filter(c=>{
     if(wrongKind(c))return false;
     if(hide&&!c.to.size)return false;
     if(csm&&c.csm!==csm)return false;
+    if(rg&&!c.invoices.some(i=>i.rag===rg))return false;
+    if(st&&!c.invoices.some(i=>i.status===st))return false;
     if(bk&&!c.invoices.some(i=>i.bucket===bk))return false;
     if(cu&&!c.invoices.some(i=>i.currency===cu))return false;
     if(q&&!(c.customer.toLowerCase().includes(q)||(c.csm||'').toLowerCase().includes(q)||c.invoices.some(i=>i.invoice.toLowerCase().includes(q))))return false;
     return true;});
-  const key={customer:c=>c.customer.toLowerCase(),csm:c=>(c.csm||'').toLowerCase(),n:c=>c.invoices.length,bal:c=>Object.values(c.totals).reduce((a,b)=>a+b,0),aging:c=>c.aging,last:c=>{const l=lastOf(c);return l?l.at:'';},email:c=>[...c.to][0]||''}[sortK]||(c=>c.aging);
+  const key={customer:c=>c.customer.toLowerCase(),csm:c=>(c.csm||'').toLowerCase(),rag:c=>({red:3,amber:2,yellow:2,green:1}[(c.rag||'').toLowerCase()]||0),csmEmail:c=>[...c.csmEmail][0]||'',cc:c=>c.cc.size,n:c=>c.invoices.length,bal:c=>Object.values(c.totals).reduce((a,b)=>a+b,0),aging:c=>c.aging,last:c=>{const l=lastOf(c);return l?l.at:'';},email:c=>[...c.to][0]||''}[sortK]||(c=>c.aging);
   return v.sort((a,b)=>(key(a)>key(b)?1:key(a)<key(b)?-1:0)*sortD);
 }
 function render(){
-  $('thead').innerHTML=COLS.map(([t,k])=>'<th data-k="'+k+'" class="'+(k==='n'||k==='bal'||k==='aging'?'n':'')+'">'+t+(sortK===k?(sortD>0?' ▲':' ▼'):'')+'</th>').join('');
   const v=visible();
-  $('tb').innerHTML=v.map(c=>{
-    const l=lastOf(c),tot=Object.keys(c.totals).map(k=>fmt(c.totals[k],k)).join(' + ');
-    const flag=c.autopay?'<span class="pill">auto-pay</span> ':!c.to.size?'<span class="pill bad">no email</span> ':'';
-    return '<tr class="'+(!c.to.size?'dim':'')+'"><td><input type="checkbox" data-e="'+esc(c.ent)+'" '+(SEL.has(c.ent)?'checked':'')+(!c.to.size?' disabled':'')+'></td>'
-      +'<td>'+flag+esc(c.customer)+'</td><td>'+esc([...c.to].join(', '))+'</td><td>'+esc(c.csm||'')+'</td><td class="n">'+c.invoices.length+'</td><td class="n">'+esc(tot)+'</td><td class="n '+(c.aging>60?'bad':'')+'">'+c.aging+'</td>'
-      +'<td>'+(l?'<span class="ok">'+l.at.slice(0,10)+'</span> <span class="muted">'+esc((l.by||'').split('@')[0])+'</span>':'<span class="muted">never</span>')+'</td></tr>';}).join('');
-  $('count').textContent=v.length+' customers shown · '+SEL.size+' selected';
+  const cols=TAB==='inv'?ICOLS:COLS;
+  $('thead').innerHTML=TAB==='log'?'<th>Sent</th><th>Customer</th><th>Template</th><th>By</th><th>To</th><th>Invoices</th>'
+    :cols.map(([t,k])=>'<th data-k="'+k+'" class="'+(k==='n'||k==='bal'||k==='aging'?'n':'')+'">'+t+(sortK===k?(sortD>0?' ▲':' ▼'):'')+'</th>').join('');
+  const chk=c=>'<td><input type="checkbox" data-e="'+esc(c.ent)+'" '+(SEL.has(c.ent)?'checked':'')+(!c.to.size?' disabled':'')+'></td>';
+  const flagOf=c=>c.autopay?'<span class="pill">auto-pay</span> ':!c.to.size?'<span class="pill bad">no email</span> ':'';
+  if(TAB==='cust'){
+    $('tb').innerHTML=v.map(c=>{
+      const l=lastOf(c),tot=Object.keys(c.totals).map(k=>fmt(c.totals[k],k)).join(' + ');
+      return '<tr class="'+(!c.to.size?'dim':'')+'">'+chk(c)
+        +'<td>'+flagOf(c)+esc(c.customer)+'</td><td>'+esc([...c.to].join(', '))+'</td><td>'+esc(c.csm||'')+'</td><td class="'+RAGCLS(c.rag)+'">'+esc(c.rag||'')+'</td>'
+        +'<td class="n">'+c.invoices.length+'</td><td class="n">'+esc(tot)+'</td><td class="n '+(c.aging>60?'bad':'')+'">'+c.aging+'</td>'
+        +'<td>'+esc([...c.csmEmail].join(', '))+'</td><td>'+(c.cc.size?esc([...c.cc].join(', ')):'<span class="muted">None</span>')+'</td>'
+        +'<td>'+(l?'<span class="ok">'+l.at.slice(0,10)+'</span> <span class="muted">'+esc((l.by||'').split('@')[0])+'</span>':'<span class="muted">never</span>')+'</td></tr>';}).join('');
+    $('count').textContent=v.length+' customers shown · '+SEL.size+' selected';
+  }else if(TAB==='inv'){
+    const rows=[];v.forEach(c=>c.invoices.forEach(i=>rows.push([c,i])));
+    $('tb').innerHTML=rows.map(([c,i])=>'<tr class="'+(!c.to.size?'dim':'')+'">'+chk(c)+'<td>'+esc(c.customer)+'</td><td>'+esc(i.invoice)+'</td><td>'+esc(i.status)+'</td><td>'+esc(i.dueDate||'')+'</td>'
+      +'<td class="n '+(i.daysOver>60?'bad':'')+'">'+i.daysOver+'</td><td>'+esc(i.bucket||'')+'</td><td class="n">'+esc(fmt(i.balance,i.currency))+'</td><td class="'+RAGCLS(i.rag)+'">'+esc(i.rag||'')+'</td></tr>').join('');
+    $('count').textContent=rows.length+' invoices shown ('+v.length+' customers) · '+SEL.size+' customers selected. Emails go per customer, so ticking an invoice selects the customer.';
+  }else{
+    const names=Object.fromEntries(CUST.map(c=>[c.ent,c.customer]));
+    const ents=Object.keys(DATA.log||{}).filter(k=>k.startsWith('ent:')).map(k=>{const p=k.split(':'),l=DATA.log[k];return{ent:p[1],tpl:p[2],l};}).sort((a,b)=>a.l.at<b.l.at?1:-1);
+    $('tb').innerHTML=ents.map(x=>'<tr><td>'+esc(x.l.at.replace('T',' ').slice(0,16))+'</td><td>'+esc(names[x.ent]||x.ent)+'</td><td>'+esc(x.tpl)+'</td><td>'+esc((x.l.by||'').split('@')[0])+'</td><td>'+esc((x.l.to||[]).join(', '))+'</td><td>'+esc((x.l.invoices||[]).join(', '))+'</td></tr>').join('')||'<tr><td colspan="6" class="muted">Nothing sent yet. Test sends are not logged.</td></tr>';
+    $('count').textContent=ents.length+' sends logged.';
+  }
   const can=DATA&&SEL.size>0;$('bPrev').disabled=!can;$('bSend').disabled=!(can&&DATA.canSend&&DATA.ready.gmail&&PREVIEWED);
 }
 let PREVIEWED=false;
 const invalidate=()=>{PREVIEWED=false;};
 $('thead').onclick=e=>{const k=e.target.closest('th')&&e.target.closest('th').dataset.k;if(!k||k==='sel')return;if(sortK===k)sortD=-sortD;else{sortK=k;sortD=-1;}render();};
 $('tb').onchange=e=>{const t=e.target;if(t.dataset.e){t.checked?SEL.add(t.dataset.e):SEL.delete(t.dataset.e);invalidate();render();}};
-['q','fCsm','fBucket','fCur','fHide'].forEach(id=>$(id).addEventListener('input',render));
+['q','fCsm','fRag','fBucket','fStatus','fCur','fHide'].forEach(id=>$(id).addEventListener('input',render));
+document.querySelectorAll('[data-tab]').forEach(b=>b.onclick=()=>{TAB=b.dataset.tab;
+  document.querySelectorAll('[data-tab]').forEach(x=>{x.style.background=x===b?'var(--b1)':'transparent';x.style.color=x===b?'#fff':'var(--b1)';});
+  $('tabNote').textContent={cust:'One consolidated email per customer with all outstanding invoices.',inv:'Every outstanding invoice. Selecting one selects its customer.',log:'Live sends only. Test sends are not logged.'}[TAB];
+  if(DATA)render();});
+$('tabCust').click();
+/* Auto-select from an uploaded CSV / Excel list of customer names (read in the browser; the file is not uploaded anywhere). */
+const normN=s=>String(s||'').toLowerCase().replace(/[^a-z0-9]+/g,' ').trim();
+$('upl').onchange=async e=>{
+  const f=e.target.files[0];if(!f||!DATA)return;
+  try{
+    if(!window.XLSX)throw new Error('the spreadsheet reader did not load; check your connection and reload');
+    const wb=XLSX.read(await f.arrayBuffer(),{type:'array'});
+    const rows=XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]],{header:1,defval:''});
+    const hdr=(rows[0]||[]).map(x=>String(x).toLowerCase().trim());let ci=hdr.indexOf('customer_name');if(ci<0)ci=0;
+    const names=rows.slice(1).map(r=>String(r[ci]||'').trim()).filter(Boolean);
+    const byName=new Map(CUST.filter(c=>!wrongKind(c)&&c.to.size).map(c=>[normN(c.customer),c]));
+    const miss=[];let hit=0;SEL.clear();
+    names.forEach(n=>{const c=byName.get(normN(n));if(c){SEL.add(c.ent);hit++;}else miss.push(n);});
+    $('uplMsg').innerHTML=esc(names.length+' customer name(s) loaded from '+f.name)+' · <b>Matched: '+hit+'</b> | Not found in current data: '+miss.length+(miss.length?' — '+esc(miss.slice(0,10).join('; '))+(miss.length>10?' …':''):'');
+    invalidate();render();
+  }catch(err){$('uplMsg').textContent='Could not read the file: '+err.message;}
+};
 $('selVis').onclick=()=>{visible().forEach(c=>{if(c.to.size)SEL.add(c.ent);});invalidate();render();};
 const HINT={friendly:'Polite nudge. Skips auto-pay customers.',urgent:'Firm, overdue wording. Skips auto-pay customers.',final:'Last notice before escalation. Skips auto-pay customers.',subscription:'Invoice notice for auto-pay customers only.'};
 $('fromSel').onchange=()=>{$('finLbl').textContent=$('fromSel').value;invalidate();render();};

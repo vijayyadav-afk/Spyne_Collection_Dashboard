@@ -25,10 +25,10 @@ const MAX_BYTES = 20 * 1024 * 1024; // Gmail's limit is 25 MB including encoding
 // If the sheet layout changes this is the one place to fix; the page shows the parsed values so a wrong mapping is visible.
 const COL = {
   entity: 0, ent: 1, customer: 2, status: 3, invoice: 5, invDate: 7, dueDate: 8, email: 9, country: 10, currency: 12,
-  total: 13, balance: 14, csm: 22, csmEmail: 23, ccEmail: 24, spoc: 25, daysOver: 26, bucket: 27, invStatus: 30,
+  total: 13, balance: 14, csm: 22, csmEmail: 23, ccEmail: 24, spoc: 25, daysOver: 26, bucket: 27, invStatus: 30, rag: 28,
 };
-const IDX = [0, 1, 2, 3, 5, 7, 8, 9, 10, 12, 13, 14, 22, 23, 24, 25, 26, 27, 30];
-const LETTERS = ['A', 'B', 'C', 'D', 'F', 'H', 'I', 'J', 'K', 'M', 'N', 'O', 'W', 'X', 'Y', 'Z', 'AA', 'AB', 'AE'];
+const IDX = [0, 1, 2, 3, 5, 7, 8, 9, 10, 12, 13, 14, 22, 23, 24, 25, 26, 27, 30, 28];
+const LETTERS = ['A', 'B', 'C', 'D', 'F', 'H', 'I', 'J', 'K', 'M', 'N', 'O', 'W', 'X', 'Y', 'Z', 'AA', 'AB', 'AE', 'AC'];
 const POS = Object.fromEntries(IDX.map((c, i) => [c, i]));
 
 const env = (k) => (typeof process !== 'undefined' && process.env && process.env[k]) || '';
@@ -259,7 +259,7 @@ async function loadRows() {
     rows.push({
       invoice, ent, customer: g(r, COL.customer), entity: g(r, COL.entity), currency: g(r, COL.currency), total: num(g(r, COL.total)), balance,
       invDate: g(r, COL.invDate), dueDate: g(r, COL.dueDate), daysOver: parseInt(g(r, COL.daysOver), 10) || 0, bucket: g(r, COL.bucket),
-      status, csm: g(r, COL.csm), csmEmail: emails(g(r, COL.csmEmail)), to: emails(g(r, COL.email)), cc: emails(g(r, COL.ccEmail)),
+      status, rag: g(r, COL.rag), csm: g(r, COL.csm), csmEmail: emails(g(r, COL.csmEmail)), to: emails(g(r, COL.email)), cc: emails(g(r, COL.ccEmail)),
       autopay: autopay.has(ent.toLowerCase()),
     });
   }
