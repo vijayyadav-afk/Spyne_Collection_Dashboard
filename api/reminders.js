@@ -151,7 +151,8 @@ const gmailReady = () => !!(env('GMAIL_CLIENT_ID') && env('GMAIL_CLIENT_SECRET')
 const sender = () => env('GMAIL_SENDER') || 'finance@spyneai.com';
 // Addresses offered in the page's "Send from" list: GMAIL_SENDERS (comma list) plus the default, which comes first.
 // Gmail only sends as the signed-in mailbox or a "Send mail as" alias set up on it; any other address is rewritten by Gmail.
-const senderList = () => [...new Set([sender(), ...String(env('GMAIL_SENDERS')).split(',').map((s) => s.trim().toLowerCase()).filter((s) => /^[^@\s,<>"]+@[^@\s,<>"]+\.[^@\s,<>"]+$/.test(s))])];
+const BUILTIN_SENDERS = ['finance@spyneai.com', 'accounts@spyne.ai'];
+const senderList = () => [...new Set([sender(), ...BUILTIN_SENDERS, ...String(env('GMAIL_SENDERS')).split(',').map((s) => s.trim().toLowerCase()).filter((s) => /^[^@\s,<>"]+@[^@\s,<>"]+\.[^@\s,<>"]+$/.test(s))])];
 let gTok = { v: '', exp: 0 };
 async function gmailToken() {
   if (gTok.v && Date.now() < gTok.exp - 60000) return gTok.v;
