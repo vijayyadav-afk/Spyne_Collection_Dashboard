@@ -18,7 +18,7 @@ const OWNER = 'vijay.yadav@spyne.ai';
 const SHEET = 'https://docs.google.com/spreadsheets/d/1pY_hPKVa8A-d6kbCnsuRdns4CiuRTh1QaIJRf5-ppOI/gviz/tq?tqx=out:csv';
 const LOG_HASH = 'spyne:reminders:log';
 const BLOCK_DAYS = 3;      // a customer reminded within this many days needs an explicit "send again"
-const MAX_CUSTOMERS = 10;  // per request, so one call stays inside the function time limit
+const MAX_CUSTOMERS = 5;   // per request, so one call stays inside the function time limit (the page sends bigger selections in batches)
 const MAX_BYTES = 20 * 1024 * 1024; // Gmail's limit is 25 MB including encoding
 
 // Sheet1 has blank headers on the money and date columns, so they are read by position (0 = column A).
@@ -254,7 +254,7 @@ async function loadRows() {
     const invoice = g(r, COL.invoice);
     const balance = num(g(r, COL.balance));
     const status = g(r, COL.invStatus).toLowerCase();
-    if (!invoice || !(balance > 0) || g(r, COL.status).toLowerCase() !== 'receivable' || !['overdue', 'sent'].includes(status)) continue;
+    if (!invoice || !(balance > 0) || g(r, COL.status).toLowerCase() !== 'receivable' || !['overdue', 'sent', 'partially_paid'].includes(status)) continue;
     const ent = g(r, COL.ent);
     rows.push({
       invoice, ent, customer: g(r, COL.customer), entity: g(r, COL.entity), currency: g(r, COL.currency), total: num(g(r, COL.total)), balance,
@@ -266,7 +266,11 @@ async function loadRows() {
   return rows;
 }
 
+// Any crash comes back as readable JSON, so the page can show the reason instead of a blank platform error.
 export default async function handler(request) {
+  try { return await handle(request); } catch (e) { return json(500, { error: 'server_error', message: String((e && e.message) || e) }); }
+}
+async function handle(request) {
   const me = await who(request);
   if (!me) return json(401, { error: 'unauthorized' });
   const canSend = senders().has(me);
@@ -316,11 +320,15 @@ export default async function handler(request) {
       const items = [];
       let bytes = 0;
       const attachments = [];
-      for (const r of mine) {
-        const z = zohoReady() ? await zohoInvoice(r.invoice, r.entity, !!body.attachPdf && !dry, !!body.paymentLinks) : { balance: r.balance, currency: r.currency, link: '', pdf: null };
+      // One customer's invoices are looked up in parallel (a customer can have 9+), so a request stays well inside the time limit.
+      const zs = await Promise.all(mine.map((r) => (zohoReady()
+        ? zohoInvoice(r.invoice, r.entity, !!body.attachPdf && !dry, !!body.paymentLinks)
+        : Promise.resolve({ balance: r.balance, currency: r.currency, link: '', pdf: null }))));
+      mine.forEach((r, i) => {
+        const z = zs[i];
         items.push({ number: r.invoice, dueDate: r.dueDate, balance: z.balance, currency: z.currency || r.currency, link: z.link, hasPdf: !!body.attachPdf });
         if (z.pdf) { bytes += z.pdf.length; attachments.push({ name: r.invoice.replace(/[^A-Za-z0-9._-]/g, '_') + '.pdf', bytes: z.pdf }); }
-      }
+      });
       if (bytes > MAX_BYTES) throw new Error('attachments are too large for one email (' + Math.round(bytes / 1048576) + ' MB)');
       const r0 = render(tpl, name, items, note, me);
       let sendTo = toList, sendCc = cc, subject = r0.subject, html = r0.html;
