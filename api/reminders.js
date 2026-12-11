@@ -10,7 +10,7 @@
 //   ZOHO_CLIENT_ID, ZOHO_CLIENT_SECRET, ZOHO_REFRESH_TOKEN, ZOHO_DC (default com)
 //     scope: ZohoBooks.invoices.READ. One token covers both orgs (India 676038021, US 800867234; see ZOHO_ORGS).
 //   GMAIL_CLIENT_ID, GMAIL_CLIENT_SECRET, GMAIL_REFRESH_TOKEN  (refresh token of the sending mailbox, scope gmail.send)
-//   GMAIL_SENDER (default finance@spyne.ai), GMAIL_FROM_NAME (default "Spyne Finance")
+//   GMAIL_SENDER (default finance@spyneai.com), GMAIL_FROM_NAME (default "Spyne Finance")
 import { cookieEmail, verifyGoogleToken, getJwks, GOOGLE_CLIENT_ID, ALLOWED_DOMAIN } from './_sess.js';
 export const config = { runtime: 'edge' };
 
@@ -148,7 +148,7 @@ async function zohoInvoice(number, entity, wantPdf, wantLink) {
 
 // ---------- Gmail ----------
 const gmailReady = () => !!(env('GMAIL_CLIENT_ID') && env('GMAIL_CLIENT_SECRET') && env('GMAIL_REFRESH_TOKEN'));
-const sender = () => env('GMAIL_SENDER') || 'finance@spyne.ai';
+const sender = () => env('GMAIL_SENDER') || 'finance@spyneai.com';
 // Addresses offered in the page's "Send from" list: GMAIL_SENDERS (comma list) plus the default, which comes first.
 // Gmail only sends as the signed-in mailbox or a "Send mail as" alias set up on it; any other address is rewritten by Gmail.
 const senderList = () => [...new Set([sender(), ...String(env('GMAIL_SENDERS')).split(',').map((s) => s.trim().toLowerCase()).filter((s) => /^[^@\s,<>"]+@[^@\s,<>"]+\.[^@\s,<>"]+$/.test(s))])];
