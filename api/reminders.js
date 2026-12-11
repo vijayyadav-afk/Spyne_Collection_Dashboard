@@ -149,6 +149,9 @@ async function zohoInvoice(number, entity, wantPdf, wantLink) {
 // ---------- Gmail ----------
 const gmailReady = () => !!(env('GMAIL_CLIENT_ID') && env('GMAIL_CLIENT_SECRET') && env('GMAIL_REFRESH_TOKEN'));
 const sender = () => env('GMAIL_SENDER') || 'finance@spyne.ai';
+// Addresses offered in the page's "Send from" list: GMAIL_SENDERS (comma list) plus the default, which comes first.
+// Gmail only sends as the signed-in mailbox or a "Send mail as" alias set up on it; any other address is rewritten by Gmail.
+const senderList = () => [...new Set([sender(), ...String(env('GMAIL_SENDERS')).split(',').map((s) => s.trim().toLowerCase()).filter((s) => /^[^@\s,<>"]+@[^@\s,<>"]+\.[^@\s,<>"]+$/.test(s))])];
 let gTok = { v: '', exp: 0 };
 async function gmailToken() {
   if (gTok.v && Date.now() < gTok.exp - 60000) return gTok.v;
@@ -161,11 +164,11 @@ async function gmailToken() {
 const hdrSafe = (s) => String(s).replace(/[\r\n]+/g, ' ');
 const enc2047 = (s) => (/^[\x20-\x7e]*$/.test(s) ? hdrSafe(s) : '=?UTF-8?B?' + b64(new TextEncoder().encode(hdrSafe(s))) + '?=');
 const wrap76 = (s) => s.replace(/(.{76})/g, '$1\r\n');
-function mime({ to, cc, subject, html, attachments }) {
+function mime({ from: fromAddr, to, cc, subject, html, attachments }) {
   const bnd = 'b_' + crypto.randomUUID().replace(/-/g, '');
-  const from = '"' + enc2047(env('GMAIL_FROM_NAME') || 'Spyne Finance').replace(/"/g, '') + '" <' + sender() + '>';
+  const from = '"' + enc2047(env('GMAIL_FROM_NAME') || 'Spyne Finance').replace(/"/g, '') + '" <' + fromAddr + '>';
   const lines = [
-    'From: ' + from, 'To: ' + to.join(', '), cc.length ? 'Cc: ' + cc.join(', ') : null, 'Reply-To: ' + sender(),
+    'From: ' + from, 'To: ' + to.join(', '), cc.length ? 'Cc: ' + cc.join(', ') : null, 'Reply-To: ' + fromAddr,
     'Subject: ' + enc2047(subject), 'MIME-Version: 1.0', 'Content-Type: multipart/mixed; boundary="' + bnd + '"', '',
     '--' + bnd, 'Content-Type: text/html; charset=UTF-8', 'Content-Transfer-Encoding: base64', '', wrap76(b64(new TextEncoder().encode(html))),
   ].filter((x) => x !== null);
@@ -271,7 +274,7 @@ export default async function handler(request) {
   if (request.method === 'GET') {
     try {
       const [rows, log] = await Promise.all([loadRows(), readLog()]);
-      return json(200, { me, canSend, from: sender(), ready: { zoho: zohoReady(), gmail: gmailReady(), log: !!store().url }, blockDays: BLOCK_DAYS, log, rows });
+      return json(200, { me, canSend, from: sender(), senders: senderList(), ready: { zoho: zohoReady(), gmail: gmailReady(), log: !!store().url }, blockDays: BLOCK_DAYS, log, rows });
     } catch (e) {
       return json(502, { error: 'sheet_unavailable', message: String((e && e.message) || e) });
     }
@@ -282,12 +285,14 @@ export default async function handler(request) {
   let body;
   try { body = await request.json(); } catch (e) { return json(400, { error: 'bad_json' }); }
   const dry = !body.confirm;
+  const test = body.test !== false; // anything but an explicit false is a test, so a missing flag can never reach customers
   const tplKey = Object.prototype.hasOwnProperty.call(TEMPLATES, body.template) ? body.template : 'friendly';
   const tpl = TEMPLATES[tplKey];
   if (!zohoReady() && (body.attachPdf || body.paymentLinks)) return json(503, { error: 'zoho_not_configured', message: 'Zoho Books credentials are not set on the server.' });
   if (!dry && !gmailReady()) return json(503, { error: 'gmail_not_configured', message: 'Gmail credentials are not set on the server.' });
   const want = [...new Set((body.customers || []).map(String))].slice(0, MAX_CUSTOMERS);
   if (!want.length) return json(400, { error: 'nothing_selected' });
+  const fromAddr = senderList().includes(String(body.from || '').toLowerCase()) ? String(body.from).toLowerCase() : sender();
   const rc = body.recipients || {};
   const extra = emails(rc.other);
   const note = String(body.note || '').slice(0, 1000);
@@ -303,10 +308,10 @@ export default async function handler(request) {
       if (mine[0].autopay && !tpl.autopay) throw new Error('customer is on auto-pay: use the Subscription Invoice template');
       if (!mine[0].autopay && tpl.autopay) throw new Error('Subscription Invoice is only for auto-pay customers');
       const l = log['ent:' + ent + ':' + tplKey];
-      if (!body.force && l && l.ok && Date.now() - Date.parse(l.at) < BLOCK_DAYS * 86400000) throw new Error('already reminded ' + l.at.slice(0, 10) + ' (tick "send again" to override)');
+      if (!test && !body.force && l && l.ok && Date.now() - Date.parse(l.at) < BLOCK_DAYS * 86400000) throw new Error('already reminded ' + l.at.slice(0, 10) + ' (tick "send again" to override)');
       const to = rc.customer === false ? [] : [...new Set(mine.flatMap((r) => r.to))];
-      const cc = [...new Set([...mine.flatMap((r) => r.cc), ...(rc.csm ? mine.flatMap((r) => r.csmEmail) : []), ...(rc.finance ? [sender()] : []), ...extra])].filter((x) => !to.includes(x));
-      if (!to.length && !cc.length) throw new Error('no recipient: no customer email in the sheet');
+      const cc = [...new Set([...mine.flatMap((r) => r.cc), ...(rc.csm ? mine.flatMap((r) => r.csmEmail) : []), ...(rc.finance ? [fromAddr] : []), ...extra])].filter((x) => !to.includes(x));
+      if (!test && !to.length && !cc.length) throw new Error('no recipient: no customer email in the sheet');
       const toList = to.length ? to : cc.splice(0, cc.length);
       const items = [];
       let bytes = 0;
@@ -317,11 +322,20 @@ export default async function handler(request) {
         if (z.pdf) { bytes += z.pdf.length; attachments.push({ name: r.invoice.replace(/[^A-Za-z0-9._-]/g, '_') + '.pdf', bytes: z.pdf }); }
       }
       if (bytes > MAX_BYTES) throw new Error('attachments are too large for one email (' + Math.round(bytes / 1048576) + ' MB)');
-      const { subject, html } = render(tpl, name, items, note, me);
-      if (dry) { out.push({ ent, customer: name, ok: true, to: toList, cc, subject, html, invoices: items.length }); continue; }
-      const id = await gmailSend(mime({ to: toList, cc, subject, html, attachments }));
-      await redis([['HSET', LOG_HASH, 'ent:' + ent + ':' + tplKey, JSON.stringify({ at: new Date().toISOString(), by: me, ok: true, to: toList, invoices: items.map((i) => i.number), msg: id })]]).catch(() => {});
-      out.push({ ent, customer: name, ok: true, to: toList, cc, invoices: items.length });
+      const r0 = render(tpl, name, items, note, me);
+      let sendTo = toList, sendCc = cc, subject = r0.subject, html = r0.html;
+      if (test) {
+        // Test mode: the customer and their CC are never emailed. Everything goes to the signed-in user, with a banner
+        // that says who would have received it.
+        sendTo = [me]; sendCc = [];
+        subject = '[TEST] ' + subject;
+        html = '<div style="background:#fff4d6;border:1px solid #e0b84a;padding:10px 14px;margin-bottom:10px;font:13px Arial,sans-serif;color:#5a4300">'
+          + '<b>TEST EMAIL.</b> Not sent to the customer. A live send would go To: ' + esc(toList.join(', ') || '(none)') + ' | Cc: ' + esc(cc.join(', ') || '(none)') + '</div>' + html;
+      }
+      if (dry) { out.push({ ent, customer: name, ok: true, to: sendTo, cc: sendCc, subject, html, invoices: items.length, test }); continue; }
+      const id = await gmailSend(mime({ from: fromAddr, to: sendTo, cc: sendCc, subject, html, attachments }));
+      if (!test) await redis([['HSET', LOG_HASH, 'ent:' + ent + ':' + tplKey, JSON.stringify({ at: new Date().toISOString(), by: me, ok: true, to: toList, invoices: items.map((i) => i.number), msg: id })]]).catch(() => {});
+      out.push({ ent, customer: name, ok: true, to: sendTo, cc: sendCc, invoices: items.length, test });
     } catch (e) {
       out.push({ ent, customer: name, ok: false, error: String((e && e.message) || e) });
     }

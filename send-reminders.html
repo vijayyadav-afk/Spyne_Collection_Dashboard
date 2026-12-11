@@ -51,6 +51,15 @@
       </select>
       <span class="muted" id="tplHint"></span>
     </div>
+    <div class="row" id="testRow" style="margin-bottom:10px;padding:8px 10px;border:1px solid var(--warn);border-radius:8px">
+      <label><input type="checkbox" id="oTest" checked> <b>Test mode</b>: send only to me (<span id="meLbl">you</span>), never to the customer or their CC</label>
+      <span class="muted">Untick only when you are ready for live sends.</span>
+    </div>
+    <div class="row" style="margin-bottom:10px">
+      <b>Send from</b>
+      <select id="fromSel"></select>
+      <span class="muted">Replies go to this address.</span>
+    </div>
     <div class="row">
       <b>Recipients</b>
       <label><input type="checkbox" id="rCust" checked> Customer</label>
@@ -131,7 +140,9 @@ function build(){
   CUST=[...m.values()];
   const fill=(id,vals)=>{const s=$(id),first=s.options[0].outerHTML;s.innerHTML=first+[...new Set(vals)].filter(Boolean).sort().map(v=>'<option>'+esc(v)+'</option>').join('');};
   fill('fCsm',CUST.map(c=>c.csm));fill('fBucket',DATA.rows.map(r=>r.bucket));fill('fCur',DATA.rows.map(r=>r.currency));
-  $('bd').textContent=DATA.blockDays;$('finLbl').textContent=DATA.from;
+  $('bd').textContent=DATA.blockDays;
+  $('fromSel').innerHTML=(DATA.senders||[DATA.from]).map(s=>'<option'+(s===DATA.from?' selected':'')+'>'+esc(s)+'</option>').join('');
+  $('finLbl').textContent=$('fromSel').value;$('meLbl').textContent=DATA.me;
   const w=[];
   if(!DATA.canSend)w.push('You have read-only access. Only executors can send reminders.');
   if(!DATA.ready.gmail)w.push('Gmail is not configured on the server, so previews work but sending is off.');
@@ -177,13 +188,14 @@ $('tb').onchange=e=>{const t=e.target;if(t.dataset.e){t.checked?SEL.add(t.datase
 ['q','fCsm','fBucket','fCur','fHide'].forEach(id=>$(id).addEventListener('input',render));
 $('selVis').onclick=()=>{visible().forEach(c=>{if(c.to.size)SEL.add(c.ent);});invalidate();render();};
 const HINT={friendly:'Polite nudge. Skips auto-pay customers.',urgent:'Firm, overdue wording. Skips auto-pay customers.',final:'Last notice before escalation. Skips auto-pay customers.',subscription:'Invoice notice for auto-pay customers only.'};
+$('fromSel').onchange=()=>{$('finLbl').textContent=$('fromSel').value;invalidate();render();};
 $('tpl').onchange=()=>{SEL.clear();invalidate();$('out').innerHTML='';$('tplHint').textContent=HINT[$('tpl').value];if(DATA)render();};
 $('tplHint').textContent=HINT.friendly;
 $('selNone').onclick=()=>{SEL.clear();invalidate();render();};
-['rCust','rCsm','rFin','rOther','oPdf','oLink','oForce','note'].forEach(id=>$(id).addEventListener('input',()=>{invalidate();render();}));
+['rCust','rCsm','rFin','rOther','oPdf','oLink','oForce','oTest','note'].forEach(id=>$(id).addEventListener('input',()=>{invalidate();render();}));
 
 function payload(confirm){
-  return{template:$('tpl').value,customers:[...SEL],recipients:{customer:$('rCust').checked,csm:$('rCsm').checked,finance:$('rFin').checked,other:$('rOther').value},
+  return{test:$('oTest').checked,template:$('tpl').value,from:$('fromSel').value,customers:[...SEL],recipients:{customer:$('rCust').checked,csm:$('rCsm').checked,finance:$('rFin').checked,other:$('rOther').value},
     attachPdf:$('oPdf').checked,paymentLinks:$('oLink').checked,force:$('oForce').checked,note:$('note').value,confirm:!!confirm};
 }
 async function run(confirm){
@@ -207,7 +219,10 @@ async function run(confirm){
   render();
 }
 $('bPrev').onclick=()=>run(false);
-$('bSend').onclick=()=>{const n=SEL.size;if(confirm('Send '+n+' reminder email(s) to customers now? This cannot be undone.'))run(true);};
+$('bSend').onclick=()=>{const n=SEL.size,t=$('oTest').checked;
+  if(confirm(t?('Send '+n+' TEST email(s) to '+me+' only? Customers will not be emailed.'):('Send '+n+' LIVE reminder email(s) to customers now? This cannot be undone.')))run(true);};
+$('oTest').addEventListener('input',()=>{$('testRow').style.borderColor=$('oTest').checked?'var(--warn)':'var(--bad)';$('bSend').textContent=$('oTest').checked?'Send test to me':'Send LIVE to customers';});
+$('bSend').textContent='Send test to me';
 
 const gt=setInterval(()=>{if(window.google&&google.accounts&&google.accounts.id){clearInterval(gt);initGoogle();}},200);
 load();
