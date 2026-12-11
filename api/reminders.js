@@ -227,19 +227,20 @@ function render(tpl, customer, items, note, who, csm) {
   const byCur = {};
   items.forEach((i) => { byCur[i.currency] = (byCur[i.currency] || 0) + i.balance; });
   const totals = Object.keys(byCur).map((c) => money(byCur[c], c)).join(' + ');
-  const th = 'padding:11px 8px;font-size:11px;letter-spacing:.4px;text-transform:uppercase;text-align:left;color:#fff;';
-  const td = 'padding:11px 8px;border-bottom:1px solid #e6ebf1;font-size:13px;color:#1b2430;';
-  const rows = items.map((i, k) => '<tr style="background:' + (k % 2 ? '#f6f8fa' : '#ffffff') + '">'
-    + '<td style="' + td + '">' + esc(i.number) + '</td>'
-    + '<td style="' + td + '">' + esc(isoDate(i.invDate)) + '</td>'
-    + '<td style="' + td + '">' + esc(i.currency) + '</td>'
-    + '<td style="' + td + 'font-weight:bold">' + esc(money(i.total || i.balance, i.currency)) + '</td>'
-    + '<td style="' + td + 'font-weight:bold">' + esc(money(i.balance, i.currency)) + '</td>'
-    + '<td style="' + td + '">' + esc(isoDate(i.svcStart) || '—') + '</td>'
-    + '<td style="' + td + '">' + esc(isoDate(i.svcEnd) || '—') + '</td>'
-    + '<td style="' + td + '">' + (i.link ? '<a href="' + esc(i.link) + '" style="background:' + tpl.color + ';color:#fff;padding:6px 12px;border-radius:5px;text-decoration:none;white-space:nowrap">Pay now</a>' : '—') + '</td></tr>').join('');
-  const totalRow = '<tr style="background:#eef2f7"><td colspan="4" style="' + td + 'font-weight:bold">Total Outstanding</td>'
-    + '<td style="' + td + 'font-weight:bold">' + esc(totals) + '</td><td colspan="3" style="' + td + '"></td></tr>';
+  const th = 'padding:11px 8px;font-size:11px;letter-spacing:.4px;text-transform:uppercase;text-align:left;color:#ffffff;background:#10263a;white-space:normal;';
+  const td = 'padding:11px 8px;border-bottom:1px solid #e6ebf1;font-size:13px;color:#1b2430;white-space:normal;';
+  const rows = items.map((i, k) => { const bg = k % 2 ? '#f6f8fa' : '#ffffff'; const c = td + 'background:' + bg + ';'; return '<tr>'
+    + '<td style="' + c + '">' + esc(i.number) + '</td>'
+    + '<td style="' + c + '">' + esc(isoDate(i.invDate)) + '</td>'
+    + '<td style="' + c + '">' + esc(i.currency) + '</td>'
+    + '<td style="' + c + 'font-weight:bold">' + esc(money(i.total || i.balance, i.currency)) + '</td>'
+    + '<td style="' + c + 'font-weight:bold">' + esc(money(i.balance, i.currency)) + '</td>'
+    + '<td style="' + c + '">' + esc(isoDate(i.svcStart) || '—') + '</td>'
+    + '<td style="' + c + '">' + esc(isoDate(i.svcEnd) || '—') + '</td>'
+    + '<td style="' + c + '">' + (i.link ? '<a href="' + esc(i.link) + '" style="background:' + tpl.color + ';color:#fff;padding:6px 12px;border-radius:5px;text-decoration:none;white-space:nowrap">Pay now</a>' : '—') + '</td></tr>'; }).join('');
+  const tb = td + 'background:#eef2f7;';
+  const totalRow = '<tr><td colspan="4" style="' + tb + 'font-weight:bold">Total Outstanding</td>'
+    + '<td style="' + tb + 'font-weight:bold">' + esc(totals) + '</td><td colspan="3" style="' + tb + '"></td></tr>';
   const subject = tpl.subject + ' – ' + customer;
   const hasPdf = items.some((i) => i.hasPdf);
   const html = '<div style="font:15px/1.55 Arial,Helvetica,sans-serif;color:#1b2430;max-width:760px;background:#ffffff">'
@@ -250,8 +251,8 @@ function render(tpl, customer, items, note, who, csm) {
     + '<p style="margin:0 0 14px">Dear <b>' + esc(customer) + '</b>,</p>'
     + (tpl.hello ? '<p style="margin:0 0 14px">' + esc(tpl.hello) + '</p>' : '')
     + '<p style="margin:0 0 18px">' + tpl.intro(items.length, esc(totals)) + '</p>'
-    + '<table style="border-collapse:collapse;width:100%;border:1px solid #e6ebf1"><tr style="background:#10263a">'
-    + ['Invoice No.', 'Invoice Date', 'Currency', 'Invoice Amount', 'Outstanding Balance', 'Service Start', 'Service End', 'Payment'].map((h) => '<th style="' + th + '">' + h + '</th>').join('')
+    + '<table width="100%" style="border-collapse:collapse;width:100%;border:1px solid #e6ebf1"><tr>'
+    + ['Invoice No.', 'Invoice Date', 'Currency', 'Invoice Amount', 'Outstanding Balance', 'Service Start', 'Service End', 'Payment'].map((h) => '<th bgcolor="#10263a" style="' + th + '">' + h + '</th>').join('')
     + '</tr>' + rows + totalRow + '</table>'
     + (note ? '<p style="margin:18px 0 0">' + esc(note).replace(/\n/g, '<br>') + '</p>' : '')
     + (hasPdf ? '<p style="margin:18px 0 0">The invoice PDF' + (items.length > 1 ? 's are' : ' is') + ' attached for your records.</p>' : '')
