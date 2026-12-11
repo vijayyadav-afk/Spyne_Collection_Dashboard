@@ -92,6 +92,7 @@
     <div class="row" style="margin-bottom:10px;padding:8px 10px;border:1px dashed var(--line);border-radius:8px">
       <b>Auto-select from uploaded list</b>
       <input type="file" id="upl" accept=".csv,.xlsx,.xls">
+      <button class="sec" id="uplClear" hidden>Remove file</button>
       <span class="muted">A CSV or Excel file with a column named <b>customer_name</b> (the first column is used if there isn't one).</span>
       <div id="uplMsg" class="muted" style="width:100%"></div>
     </div>
@@ -233,6 +234,8 @@ document.querySelectorAll('[data-tab]').forEach(b=>b.onclick=()=>{TAB=b.dataset.
 $('tabCust').click();
 /* Auto-select from an uploaded CSV / Excel list of customer names (read in the browser; the file is not uploaded anywhere). */
 const normN=s=>String(s||'').toLowerCase().replace(/[^a-z0-9]+/g,' ').trim();
+const UPL=new Set(); /* customers ticked by the uploaded list, so Remove file can un-tick exactly those */
+$('uplClear').onclick=()=>{UPL.forEach(x=>SEL.delete(x));UPL.clear();$('upl').value='';$('uplMsg').textContent='';$('uplClear').hidden=true;invalidate();$('out').innerHTML='';render();};
 $('upl').onchange=async e=>{
   const f=e.target.files[0];if(!f||!DATA)return;
   try{
@@ -242,8 +245,9 @@ $('upl').onchange=async e=>{
     const hdr=(rows[0]||[]).map(x=>String(x).toLowerCase().trim());let ci=hdr.indexOf('customer_name');if(ci<0)ci=0;
     const names=rows.slice(1).map(r=>String(r[ci]||'').trim()).filter(Boolean);
     const byName=new Map(CUST.filter(c=>!wrongKind(c)&&c.to.size).map(c=>[normN(c.customer),c]));
-    const miss=[];let hit=0;SEL.clear();
-    names.forEach(n=>{const c=byName.get(normN(n));if(c){SEL.add(c.ent);hit++;}else miss.push(n);});
+    const miss=[];let hit=0;UPL.forEach(x=>SEL.delete(x));UPL.clear();
+    names.forEach(n=>{const c=byName.get(normN(n));if(c){SEL.add(c.ent);UPL.add(c.ent);hit++;}else miss.push(n);});
+    $('uplClear').hidden=false;
     $('uplMsg').innerHTML=esc(names.length+' customer name(s) loaded from '+f.name)+' · <b>Matched: '+hit+'</b> | Not found in current data: '+miss.length+(miss.length?' — '+esc(miss.slice(0,10).join('; '))+(miss.length>10?' …':''):'');
     invalidate();render();
   }catch(err){$('uplMsg').textContent='Could not read the file: '+err.message;}
