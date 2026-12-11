@@ -25,10 +25,10 @@ const MAX_BYTES = 20 * 1024 * 1024; // Gmail's limit is 25 MB including encoding
 // If the sheet layout changes this is the one place to fix; the page shows the parsed values so a wrong mapping is visible.
 const COL = {
   entity: 0, ent: 1, customer: 2, status: 3, invoice: 5, invDate: 7, dueDate: 8, email: 9, country: 10, currency: 12,
-  total: 13, balance: 14, csm: 22, csmEmail: 23, ccEmail: 24, spoc: 25, daysOver: 26, bucket: 27, invStatus: 30, rag: 28,
+  total: 13, balance: 14, csm: 22, csmEmail: 23, ccEmail: 24, spoc: 25, daysOver: 26, bucket: 27, invStatus: 30, rag: 28, svcStart: 19, svcEnd: 20,
 };
-const IDX = [0, 1, 2, 3, 5, 7, 8, 9, 10, 12, 13, 14, 22, 23, 24, 25, 26, 27, 30, 28];
-const LETTERS = ['A', 'B', 'C', 'D', 'F', 'H', 'I', 'J', 'K', 'M', 'N', 'O', 'W', 'X', 'Y', 'Z', 'AA', 'AB', 'AE', 'AC'];
+const IDX = [0, 1, 2, 3, 5, 7, 8, 9, 10, 12, 13, 14, 22, 23, 24, 25, 26, 27, 30, 28, 19, 20];
+const LETTERS = ['A', 'B', 'C', 'D', 'F', 'H', 'I', 'J', 'K', 'M', 'N', 'O', 'W', 'X', 'Y', 'Z', 'AA', 'AB', 'AE', 'AC', 'T', 'U'];
 const POS = Object.fromEntries(IDX.map((c, i) => [c, i]));
 
 const env = (k) => (typeof process !== 'undefined' && process.env && process.env[k]) || '';
@@ -151,7 +151,12 @@ const gmailReady = () => !!(env('GMAIL_CLIENT_ID') && env('GMAIL_CLIENT_SECRET')
 const sender = () => env('GMAIL_SENDER') || 'finance@spyneai.com';
 // Addresses offered in the page's "Send from" list: GMAIL_SENDERS (comma list) plus the default, which comes first.
 // Gmail only sends as the signed-in mailbox or a "Send mail as" alias set up on it; any other address is rewritten by Gmail.
-const BUILTIN_SENDERS = ['finance@spyneai.com', 'accounts@spyne.ai'];
+// The "Finance" recipient copies these people, as in the existing AR dashboard. FINANCE_CC (comma list) overrides.
+const financeCc = () => {
+  const l = emails(env('FINANCE_CC'));
+  return l.length ? l : ['yash.goyal@spyne.ai', 'vijay.yadav@spyne.ai'];
+};
+const BUILTIN_SENDERS =['finance@spyneai.com', 'accounts@spyne.ai'];
 const senderList = () => [...new Set([sender(), ...BUILTIN_SENDERS, ...String(env('GMAIL_SENDERS')).split(',').map((s) => s.trim().toLowerCase()).filter((s) => /^[^@\s,<>"]+@[^@\s,<>"]+\.[^@\s,<>"]+$/.test(s))])];
 let gTok = { v: '', exp: 0 };
 async function gmailToken() {
@@ -192,40 +197,68 @@ async function gmailSend(raw) {
 // ---------- the email ----------
 const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 const fmt = (v, cur) => (cur ? cur + ' ' : '') + Number(v).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const SYM = { EUR: '€', USD: '$', INR: '₹', GBP: '£' };
+const money = (v, cur) => (SYM[cur] !== undefined ? SYM[cur] : (cur ? cur + ' ' : '')) + Number(v).toLocaleString('en-US', { maximumFractionDigits: 2 });
+const MON = { jan: '01', feb: '02', mar: '03', apr: '04', may: '05', jun: '06', jul: '07', aug: '08', sep: '09', oct: '10', nov: '11', dec: '12' };
+// The sheet writes dates as 27-Nov-2026; the email shows 2026-11-27.
+const isoDate = (s) => {
+  const m = /^(\d{1,2})-([A-Za-z]{3})-(\d{4})$/.exec(String(s || '').trim());
+  return m && MON[m[2].toLowerCase()] ? m[3] + '-' + MON[m[2].toLowerCase()] + '-' + m[1].padStart(2, '0') : String(s || '').trim();
+};
 // The four templates. Friendly / Urgent / Final are collection reminders and skip auto-pay customers;
 // Subscription Invoice is the one that goes to auto-pay customers (an invoice notice, not a chase).
+// Friendly follows the layout and wording of the existing AR dashboard email; the other three reuse that layout
+// with their own colours and (drafted) wording.
 const TEMPLATES = {
-  friendly: { label: 'Friendly Reminder', autopay: false, color: '#0b6b4a', head: 'Friendly Reminder', subject: 'Friendly Reminder: Outstanding Invoices',
-    intro: (n, t) => 'This is a friendly reminder that the invoice' + (n > 1 ? 's' : '') + ' below ' + (n > 1 ? 'are' : 'is') + ' still outstanding, totalling <b>' + t + '</b>.',
-    close: 'If payment has already been made, please share the remittance details and ignore this note. If anything on an invoice needs correcting, just reply and we will sort it out.' },
-  urgent: { label: 'Urgent Reminder', autopay: false, color: '#b57e00', head: 'Urgent: Payment Overdue', subject: 'Urgent: Overdue Invoices',
-    intro: (n, t) => 'Our records show the invoice' + (n > 1 ? 's' : '') + ' below ' + (n > 1 ? 'are' : 'is') + ' now overdue, with <b>' + t + '</b> outstanding. We would appreciate payment within the next few days.',
-    close: 'If payment is already on its way, please send us the remittance advice. If there is a dispute or a problem with an invoice, reply to this email today so we can resolve it quickly.' },
-  final: { label: 'Final Reminder', autopay: false, color: '#c63b50', head: 'Final Reminder', subject: 'Final Reminder: Overdue Invoices',
-    intro: (n, t) => 'Despite our earlier reminders, the invoice' + (n > 1 ? 's' : '') + ' below ' + (n > 1 ? 'remain' : 'remains') + ' unpaid, with <b>' + t + '</b> outstanding. This is our final reminder before we escalate the account.',
-    close: 'Please arrange payment immediately, or reply with the payment date and remittance details. Continued non-payment may lead to a suspension of services.' },
-  subscription: { label: 'Subscription Invoice', autopay: true, color: '#5566c9', head: 'Your Subscription Invoice', subject: 'Subscription Invoice',
-    intro: (n, t) => 'Please find your subscription invoice' + (n > 1 ? 's' : '') + ' below, with <b>' + t + '</b> due. Your account is set up for auto-pay, so no action is needed if your payment method on file is valid.',
-    close: 'If your card or bank details have changed, or you would like to pay manually, use the link above or reply to this email.' },
+  friendly: { label: 'Friendly Reminder', autopay: false, head: 'Friendly Payment Reminder', color: '#075e45', band: '#14b87f', subject: 'Friendly Reminder: Outstanding Invoices',
+    hello: 'Hope this email finds you well!',
+    intro: (n, t) => 'This is a friendly reminder that you have <b>' + n + ' invoice(s)</b> that are currently outstanding, totalling <b>' + t + '</b>. We would appreciate it if you could arrange the payment at your earliest convenience.' },
+  urgent: { label: 'Urgent Reminder', autopay: false, head: 'Urgent Payment Reminder', color: '#8a5200', band: '#e8a317', subject: 'Urgent Reminder: Overdue Invoices',
+    hello: 'We are following up on our earlier reminder.',
+    intro: (n, t) => 'Our records show that you have <b>' + n + ' invoice(s)</b> that are now overdue, totalling <b>' + t + '</b>. Please arrange the payment within the next few days, or let us know the expected payment date.' },
+  final: { label: 'Final Reminder', autopay: false, head: 'Final Payment Reminder', color: '#8e1f2f', band: '#d6455a', subject: 'Final Reminder: Overdue Invoices',
+    hello: '',
+    intro: (n, t) => 'Despite our earlier reminders, <b>' + n + ' invoice(s)</b> remain unpaid, totalling <b>' + t + '</b>. This is our final reminder before we escalate the account. Please arrange the payment immediately.' },
+  subscription: { label: 'Subscription Invoice', autopay: true, head: 'Your Subscription Invoice', color: '#3a4aa6', band: '#5566c9', subject: 'Subscription Invoice',
+    hello: 'Thank you for being a Spyne.ai customer!',
+    intro: (n, t) => 'Please find your subscription invoice(s) below, with <b>' + t + '</b> due. Your account is set up for auto-pay, so no action is needed if the payment method on file is valid.' },
 };
-function render(tpl, customer, items, note, who) {
+function render(tpl, customer, items, note, who, csm) {
   const byCur = {};
   items.forEach((i) => { byCur[i.currency] = (byCur[i.currency] || 0) + i.balance; });
-  const totals = Object.keys(byCur).map((c) => fmt(byCur[c], c)).join(' + ');
-  const cell = 'padding:8px 10px;border-bottom:1px solid #e3e8ef;';
-  const rows = items.map((i) => '<tr><td style="' + cell + '">' + esc(i.number) + '</td><td style="' + cell + '">' + esc(i.dueDate || '') + '</td>'
-    + '<td style="' + cell + 'text-align:right">' + esc(fmt(i.balance, i.currency)) + '</td>'
-    + '<td style="' + cell + '">' + (i.link ? '<a href="' + esc(i.link) + '" style="background:#0b6b4a;color:#fff;padding:6px 12px;border-radius:5px;text-decoration:none">Pay now</a>' : '') + '</td></tr>').join('');
+  const totals = Object.keys(byCur).map((c) => money(byCur[c], c)).join(' + ');
+  const th = 'padding:11px 8px;font-size:11px;letter-spacing:.4px;text-transform:uppercase;text-align:left;color:#fff;';
+  const td = 'padding:11px 8px;border-bottom:1px solid #e6ebf1;font-size:13px;color:#1b2430;';
+  const rows = items.map((i, k) => '<tr style="background:' + (k % 2 ? '#f6f8fa' : '#ffffff') + '">'
+    + '<td style="' + td + '">' + esc(i.number) + '</td>'
+    + '<td style="' + td + '">' + esc(isoDate(i.invDate)) + '</td>'
+    + '<td style="' + td + '">' + esc(i.currency) + '</td>'
+    + '<td style="' + td + 'font-weight:bold">' + esc(money(i.total || i.balance, i.currency)) + '</td>'
+    + '<td style="' + td + 'font-weight:bold">' + esc(money(i.balance, i.currency)) + '</td>'
+    + '<td style="' + td + '">' + esc(isoDate(i.svcStart) || '—') + '</td>'
+    + '<td style="' + td + '">' + esc(isoDate(i.svcEnd) || '—') + '</td>'
+    + '<td style="' + td + '">' + (i.link ? '<a href="' + esc(i.link) + '" style="background:' + tpl.color + ';color:#fff;padding:6px 12px;border-radius:5px;text-decoration:none;white-space:nowrap">Pay now</a>' : '—') + '</td></tr>').join('');
+  const totalRow = '<tr style="background:#eef2f7"><td colspan="4" style="' + td + 'font-weight:bold">Total Outstanding</td>'
+    + '<td style="' + td + 'font-weight:bold">' + esc(totals) + '</td><td colspan="3" style="' + td + '"></td></tr>';
   const subject = tpl.subject + ' – ' + customer;
-  const html = '<div style="font:14px/1.5 Arial,Helvetica,sans-serif;color:#1b2430;max-width:640px">'
-    + '<div style="background:' + tpl.color + ';color:#fff;padding:16px 20px;font-size:18px;font-weight:bold">' + esc(tpl.head) + '</div>'
-    + '<div style="padding:20px;border:1px solid #e3e8ef;border-top:0">'
-    + '<p>Hello ' + esc(customer) + ' team,</p>'
-    + '<p>' + tpl.intro(items.length, esc(totals)) + '</p>'
-    + '<table style="border-collapse:collapse;width:100%;font-size:13px"><tr style="background:#f3f6fa;text-align:left"><th style="' + cell + '">Invoice</th><th style="' + cell + '">Due date</th><th style="' + cell + 'text-align:right">Balance</th><th style="' + cell + '"></th></tr>' + rows + '</table>'
-    + (note ? '<p>' + esc(note).replace(/\n/g, '<br>') + '</p>' : '')
-    + '<p>' + (items.some((i) => i.hasPdf) ? 'The invoice PDF' + (items.length > 1 ? 's are' : ' is') + ' attached. ' : '') + tpl.close + '</p>'
-    + '<p>Thank you,<br>Spyne Finance</p></div></div>';
+  const hasPdf = items.some((i) => i.hasPdf);
+  const html = '<div style="font:15px/1.55 Arial,Helvetica,sans-serif;color:#1b2430;max-width:760px;background:#ffffff">'
+    + '<div style="background:' + tpl.color + ';color:#ffffff;padding:26px 32px"><div style="font-size:26px;font-weight:bold">' + esc(tpl.head) + '</div>'
+    + '<div style="font-size:14px;opacity:.85;margin-top:4px">Spyne.ai – Finance Team</div></div>'
+    + '<div style="background:' + tpl.band + ';color:#ffffff;padding:14px 32px;font-size:16px;font-weight:bold">' + items.length + ' invoice(s) | ' + esc(totals) + ' outstanding</div>'
+    + '<div style="padding:28px 32px;border:1px solid #e6ebf1;border-top:0">'
+    + '<p style="margin:0 0 14px">Dear <b>' + esc(customer) + '</b>,</p>'
+    + (tpl.hello ? '<p style="margin:0 0 14px">' + esc(tpl.hello) + '</p>' : '')
+    + '<p style="margin:0 0 18px">' + tpl.intro(items.length, esc(totals)) + '</p>'
+    + '<table style="border-collapse:collapse;width:100%;border:1px solid #e6ebf1"><tr style="background:#10263a">'
+    + ['Invoice No.', 'Invoice Date', 'Currency', 'Invoice Amount', 'Outstanding Balance', 'Service Start', 'Service End', 'Payment'].map((h) => '<th style="' + th + '">' + h + '</th>').join('')
+    + '</tr>' + rows + totalRow + '</table>'
+    + (note ? '<p style="margin:18px 0 0">' + esc(note).replace(/\n/g, '<br>') + '</p>' : '')
+    + (hasPdf ? '<p style="margin:18px 0 0">The invoice PDF' + (items.length > 1 ? 's are' : ' is') + ' attached for your records.</p>' : '')
+    + '<p style="margin:18px 0 14px">If you have any questions or need clarification on any of these invoices, please feel free to reach out to your Customer Success Manager'
+    + (csm ? ' <b>' + esc(csm) + '</b>' : '') + ' or simply reply to this email. We are happy to help!</p>'
+    + '<p style="margin:0 0 14px">Thank you for your continued partnership with Spyne.ai 🙏</p>'
+    + '<p style="margin:0">Best regards,<br><b>Spyne.ai Finance Team</b></p></div></div>';
   return { subject, html };
 }
 
@@ -260,6 +293,7 @@ async function loadRows() {
     rows.push({
       invoice, ent, customer: g(r, COL.customer), entity: g(r, COL.entity), currency: g(r, COL.currency), total: num(g(r, COL.total)), balance,
       invDate: g(r, COL.invDate), dueDate: g(r, COL.dueDate), daysOver: parseInt(g(r, COL.daysOver), 10) || 0, bucket: g(r, COL.bucket),
+      svcStart: g(r, COL.svcStart), svcEnd: g(r, COL.svcEnd),
       status, rag: g(r, COL.rag), csm: g(r, COL.csm), csmEmail: emails(g(r, COL.csmEmail)), to: emails(g(r, COL.email)), cc: emails(g(r, COL.ccEmail)),
       autopay: autopay.has(ent.toLowerCase()),
     });
@@ -279,7 +313,7 @@ async function handle(request) {
   if (request.method === 'GET') {
     try {
       const [rows, log] = await Promise.all([loadRows(), readLog()]);
-      return json(200, { me, canSend, from: sender(), senders: senderList(), ready: { zoho: zohoReady(), gmail: gmailReady(), log: !!store().url }, blockDays: BLOCK_DAYS, log, rows });
+      return json(200, { me, canSend, from: sender(), senders: senderList(), financeCc: financeCc(), ready: { zoho: zohoReady(), gmail: gmailReady(), log: !!store().url }, blockDays: BLOCK_DAYS, log, rows });
     } catch (e) {
       return json(502, { error: 'sheet_unavailable', message: String((e && e.message) || e) });
     }
@@ -315,7 +349,7 @@ async function handle(request) {
       const l = log['ent:' + ent + ':' + tplKey];
       if (!test && !body.force && l && l.ok && Date.now() - Date.parse(l.at) < BLOCK_DAYS * 86400000) throw new Error('already reminded ' + l.at.slice(0, 10) + ' (tick "send again" to override)');
       const to = rc.customer === false ? [] : [...new Set(mine.flatMap((r) => r.to))];
-      const cc = [...new Set([...mine.flatMap((r) => r.cc), ...(rc.csm ? mine.flatMap((r) => r.csmEmail) : []), ...(rc.finance ? [fromAddr] : []), ...extra])].filter((x) => !to.includes(x));
+      const cc = [...new Set([...mine.flatMap((r) => r.cc), ...(rc.csm ? mine.flatMap((r) => r.csmEmail) : []), ...(rc.finance ? financeCc() : []), ...extra])].filter((x) => !to.includes(x));
       if (!test && !to.length && !cc.length) throw new Error('no recipient: no customer email in the sheet');
       const toList = to.length ? to : cc.splice(0, cc.length);
       const items = [];
@@ -327,11 +361,11 @@ async function handle(request) {
         : Promise.resolve({ balance: r.balance, currency: r.currency, link: '', pdf: null }))));
       mine.forEach((r, i) => {
         const z = zs[i];
-        items.push({ number: r.invoice, dueDate: r.dueDate, balance: z.balance, currency: z.currency || r.currency, link: z.link, hasPdf: !!body.attachPdf });
+        items.push({ number: r.invoice, dueDate: r.dueDate, invDate: r.invDate, svcStart: r.svcStart, svcEnd: r.svcEnd, total: r.total, balance: z.balance, currency: z.currency || r.currency, link: z.link, hasPdf: !!body.attachPdf });
         if (z.pdf) { bytes += z.pdf.length; attachments.push({ name: r.invoice.replace(/[^A-Za-z0-9._-]/g, '_') + '.pdf', bytes: z.pdf }); }
       });
       if (bytes > MAX_BYTES) throw new Error('attachments are too large for one email (' + Math.round(bytes / 1048576) + ' MB)');
-      const r0 = render(tpl, name, items, note, me);
+      const r0 = render(tpl, name, items, note, me, mine[0].csm);
       let sendTo = toList, sendCc = cc, subject = r0.subject, html = r0.html;
       if (test) {
         // Test mode: the customer and their CC are never emailed. Everything goes to the signed-in user, with a banner

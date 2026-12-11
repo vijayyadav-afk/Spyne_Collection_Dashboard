@@ -161,7 +161,7 @@ function build(){
   fill('fCsm',CUST.map(c=>c.csm));fill('fRag',DATA.rows.map(r=>r.rag));fill('fBucket',DATA.rows.map(r=>r.bucket));fill('fStatus',DATA.rows.map(r=>r.status));fill('fCur',DATA.rows.map(r=>r.currency));
   $('bd').textContent=DATA.blockDays;
   $('fromSel').innerHTML=(DATA.senders||[DATA.from]).map(s=>'<option'+(s===DATA.from?' selected':'')+'>'+esc(s)+'</option>').join('');
-  $('finLbl').textContent=$('fromSel').value;$('meLbl').textContent=DATA.me;
+  $('finLbl').textContent='Finance ('+(DATA.financeCc||[]).join(', ')+')';$('meLbl').textContent=DATA.me;
   const w=[];
   if(!DATA.canSend)w.push('You have read-only access. Only executors can send reminders.');
   if(!DATA.ready.gmail)w.push('Gmail is not configured on the server, so previews work but sending is off.');
@@ -254,7 +254,7 @@ $('upl').onchange=async e=>{
 };
 $('selVis').onclick=()=>{visible().forEach(c=>{if(c.to.size)SEL.add(c.ent);});invalidate();render();};
 const HINT={friendly:'Polite nudge. Skips auto-pay customers.',urgent:'Firm, overdue wording. Skips auto-pay customers.',final:'Last notice before escalation. Skips auto-pay customers.',subscription:'Invoice notice for auto-pay customers only.'};
-$('fromSel').onchange=()=>{$('finLbl').textContent=$('fromSel').value;invalidate();render();};
+$('fromSel').onchange=()=>{invalidate();render();};
 $('tpl').onchange=()=>{SEL.clear();invalidate();$('out').innerHTML='';$('tplHint').textContent=HINT[$('tpl').value];if(DATA)render();};
 $('tplHint').textContent=HINT.friendly;
 $('selNone').onclick=()=>{SEL.clear();invalidate();render();};
