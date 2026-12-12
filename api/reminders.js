@@ -164,7 +164,7 @@ const financeCc = () => {
   const l = emails(env('FINANCE_CC'));
   return l.length ? l : ['yash.goyal@spyne.ai', 'vijay.yadav@spyne.ai'];
 };
-const BUILTIN_SENDERS =['finance@spyneai.com', 'accounts@spyne.ai'];
+const BUILTIN_SENDERS = ['finance@spyneai.com', 'finance@spyne.ai', 'accounts@spyne.ai'];
 const senderList = () => [...new Set([sender(), ...BUILTIN_SENDERS, ...String(env('GMAIL_SENDERS')).split(',').map((s) => s.trim().toLowerCase()).filter((s) => /^[^@\s,<>"]+@[^@\s,<>"]+\.[^@\s,<>"]+$/.test(s))])];
 let gTok = { v: '', exp: 0 };
 async function gmailToken() {
