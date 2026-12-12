@@ -58,7 +58,7 @@
     <div class="row" style="margin-bottom:10px">
       <b>Send from</b>
       <select id="fromSel"></select>
-      <span class="muted">Replies go to this address.</span>
+      <span class="muted" id="fromHint">Replies go to this address.</span>
     </div>
     <div class="row">
       <b>Recipients</b>
@@ -161,6 +161,8 @@ function build(){
   fill('fCsm',CUST.map(c=>c.csm));fill('fRag',DATA.rows.map(r=>r.rag));fill('fBucket',DATA.rows.map(r=>r.bucket));fill('fStatus',DATA.rows.map(r=>r.status));fill('fCur',DATA.rows.map(r=>r.currency));
   $('bd').textContent=DATA.blockDays;
   $('fromSel').innerHTML=(DATA.senders||[DATA.from]).map(s=>'<option'+(s===DATA.from?' selected':'')+'>'+esc(s)+'</option>').join('');
+  const fromHint=()=>{const a=$('fromSel').value;$('fromHint').textContent=(DATA.direct||[]).includes(a)?'Sends directly from this mailbox. Replies go to this address.':a===DATA.from?'Replies go to this address.':'No separate login for this address yet: it only works if Gmail has it as a "Send mail as" alias, otherwise it sends as '+DATA.from+'.';};
+  $('fromSel').onchange=fromHint;fromHint();
   $('finLbl').textContent='Finance ('+(DATA.financeCc||[]).join(', ')+')';$('meLbl').textContent=DATA.me;
   const w=[];
   if(!DATA.canSend)w.push('You have read-only access. Only executors can send reminders.');

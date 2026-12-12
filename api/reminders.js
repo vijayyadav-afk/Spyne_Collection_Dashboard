@@ -166,14 +166,28 @@ const financeCc = () => {
 };
 const BUILTIN_SENDERS = ['finance@spyneai.com', 'finance@spyne.ai', 'accounts@spyne.ai'];
 const senderList = () => [...new Set([sender(), ...BUILTIN_SENDERS, ...String(env('GMAIL_SENDERS')).split(',').map((s) => s.trim().toLowerCase()).filter((s) => /^[^@\s,<>"]+@[^@\s,<>"]+\.[^@\s,<>"]+$/.test(s))])];
-let gTok = { v: '', exp: 0 };
-async function gmailToken() {
-  if (gTok.v && Date.now() < gTok.exp - 60000) return gTok.v;
-  const p = new URLSearchParams({ client_id: env('GMAIL_CLIENT_ID'), client_secret: env('GMAIL_CLIENT_SECRET'), refresh_token: env('GMAIL_REFRESH_TOKEN'), grant_type: 'refresh_token' });
+// Each address can have its own mailbox login, so it sends as itself instead of as an alias of the default mailbox:
+//   GMAIL_REFRESH_TOKEN__<ADDRESS>   (ADDRESS = the address in capitals, every non-letter/digit turned into "_",
+//                                     e.g. finance@spyneai.com -> GMAIL_REFRESH_TOKEN__FINANCE_SPYNEAI_COM)
+//   GMAIL_CLIENT_ID__<ADDRESS> / GMAIL_CLIENT_SECRET__<ADDRESS>   optional own OAuth client, else the default client is used.
+// An address with no token of its own goes through the default mailbox (GMAIL_SENDER), which needs it as a "Send mail as" alias.
+const mbKey = (addr) => String(addr).toUpperCase().replace(/[^A-Z0-9]+/g, '_');
+const mbVar = (name, addr) => env(name + '__' + mbKey(addr));
+function mailbox(addr) {
+  const a = String(addr || '').toLowerCase();
+  const refresh = mbVar('GMAIL_REFRESH_TOKEN', a);
+  if (refresh) return { addr: a, own: true, id: mbVar('GMAIL_CLIENT_ID', a) || env('GMAIL_CLIENT_ID'), secret: mbVar('GMAIL_CLIENT_SECRET', a) || env('GMAIL_CLIENT_SECRET'), refresh };
+  return { addr: sender(), own: false, id: env('GMAIL_CLIENT_ID'), secret: env('GMAIL_CLIENT_SECRET'), refresh: env('GMAIL_REFRESH_TOKEN') };
+}
+const gTok = new Map();
+async function gmailToken(mb) {
+  const c = gTok.get(mb.refresh);
+  if (c && Date.now() < c.exp - 60000) return c.v;
+  const p = new URLSearchParams({ client_id: mb.id, client_secret: mb.secret, refresh_token: mb.refresh, grant_type: 'refresh_token' });
   const j = await (await fetch('https://oauth2.googleapis.com/token', { method: 'POST', body: p })).json();
-  if (!j.access_token) throw new Error('Gmail sign-in failed: ' + (j.error || 'no token'));
-  gTok = { v: j.access_token, exp: Date.now() + (j.expires_in || 3600) * 1000 };
-  return gTok.v;
+  if (!j.access_token) throw new Error('Gmail sign-in failed for ' + mb.addr + ': ' + (j.error || 'no token') + (j.error_description ? ' (' + j.error_description + ')' : ''));
+  gTok.set(mb.refresh, { v: j.access_token, exp: Date.now() + (j.expires_in || 3600) * 1000 });
+  return j.access_token;
 }
 const hdrSafe = (s) => String(s).replace(/[\r\n]+/g, ' ');
 const enc2047 = (s) => (/^[\x20-\x7e]*$/.test(s) ? hdrSafe(s) : '=?UTF-8?B?' + b64(new TextEncoder().encode(hdrSafe(s))) + '?=');
@@ -192,9 +206,9 @@ function mime({ from: fromAddr, to, cc, subject, html, attachments }) {
   lines.push('--' + bnd + '--', '');
   return lines.join('\r\n');
 }
-async function gmailSend(raw) {
+async function gmailSend(raw, mb) {
   const r = await fetch('https://gmail.googleapis.com/gmail/v1/users/me/messages/send', {
-    method: 'POST', headers: { Authorization: 'Bearer ' + (await gmailToken()), 'content-type': 'application/json' },
+    method: 'POST', headers: { Authorization: 'Bearer ' + (await gmailToken(mb)), 'content-type': 'application/json' },
     body: JSON.stringify({ raw: b64(new TextEncoder().encode(raw)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '') }),
   });
   const j = await r.json().catch(() => ({}));
@@ -325,7 +339,7 @@ async function handle(request) {
   if (request.method === 'GET') {
     try {
       const [rows, log] = await Promise.all([loadRows(), readLog()]);
-      return json(200, { me, canSend, from: sender(), senders: senderList(), financeCc: financeCc(), ready: { zoho: zohoReady(), gmail: gmailReady(), log: !!store().url }, blockDays: BLOCK_DAYS, log, rows, autopayError: AUTOPAY_ERROR });
+      return json(200, { me, canSend, from: sender(), senders: senderList(), direct: senderList().filter((a) => mailbox(a).own), financeCc: financeCc(), ready: { zoho: zohoReady(), gmail: gmailReady(), log: !!store().url }, blockDays: BLOCK_DAYS, log, rows, autopayError: AUTOPAY_ERROR });
     } catch (e) {
       return json(502, { error: 'sheet_unavailable', message: String((e && e.message) || e) });
     }
@@ -340,10 +354,11 @@ async function handle(request) {
   const tplKey = Object.prototype.hasOwnProperty.call(TEMPLATES, body.template) ? body.template : 'friendly';
   const tpl = TEMPLATES[tplKey];
   if (!zohoReady() && (body.attachPdf || body.paymentLinks)) return json(503, { error: 'zoho_not_configured', message: 'Zoho Books credentials are not set on the server.' });
-  if (!dry && !gmailReady()) return json(503, { error: 'gmail_not_configured', message: 'Gmail credentials are not set on the server.' });
+  const fromAddr = senderList().includes(String(body.from || '').toLowerCase()) ? String(body.from).toLowerCase() : sender();
+  const mb = mailbox(fromAddr);
+  if (!dry && !(mb.id && mb.secret && mb.refresh)) return json(503, { error: 'gmail_not_configured', message: 'Gmail credentials are not set on the server.' });
   const want = [...new Set((body.customers || []).map(String))].slice(0, MAX_CUSTOMERS);
   if (!want.length) return json(400, { error: 'nothing_selected' });
-  const fromAddr = senderList().includes(String(body.from || '').toLowerCase()) ? String(body.from).toLowerCase() : sender();
   const rc = body.recipients || {};
   const extra = emails(rc.other);
   const note = String(body.note || '').slice(0, 1000);
@@ -387,7 +402,7 @@ async function handle(request) {
           + '<b>TEST EMAIL.</b> Not sent to the customer. A live send would go To: ' + esc(toList.join(', ') || '(none)') + ' | Cc: ' + esc(cc.join(', ') || '(none)') + '</div>' + html;
       }
       if (dry) { out.push({ ent, customer: name, ok: true, to: sendTo, cc: sendCc, subject, html, invoices: items.length, test }); continue; }
-      const id = await gmailSend(mime({ from: fromAddr, to: sendTo, cc: sendCc, subject, html, attachments }));
+      const id = await gmailSend(mime({ from: fromAddr, to: sendTo, cc: sendCc, subject, html, attachments }), mb);
       if (!test) await redis([['HSET', LOG_HASH, 'ent:' + ent + ':' + tplKey, JSON.stringify({ at: new Date().toISOString(), by: me, ok: true, to: toList, invoices: items.map((i) => i.number), msg: id })]]).catch(() => {});
       out.push({ ent, customer: name, ok: true, to: sendTo, cc: sendCc, invoices: items.length, test });
     } catch (e) {
