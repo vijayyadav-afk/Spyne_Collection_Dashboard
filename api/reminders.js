@@ -356,7 +356,7 @@ async function handle(request) {
     const name = (mine[0] && mine[0].customer) || ent;
     try {
       if (!mine.length) throw new Error('no outstanding invoices in the sheet');
-      // Every template can go to every customer; auto-pay is only shown as a tag on the page.
+      if (mine[0].autopay) throw new Error('customer is on auto-pay and is left out of reminders');
       const l = log['ent:' + ent + ':' + tplKey];
       if (!test && !body.force && l && l.ok && Date.now() - Date.parse(l.at) < BLOCK_DAYS * 86400000) throw new Error('already reminded ' + l.at.slice(0, 10) + ' (tick "send again" to override)');
       const to = rc.customer === false ? [] : [...new Set(mine.flatMap((r) => r.to))];
