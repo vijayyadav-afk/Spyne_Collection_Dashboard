@@ -285,10 +285,12 @@ async function who(request) {
 const senders = () => new Set([OWNER, ...String(env('REMINDER_SENDERS')).split(',').map((s) => s.trim().toLowerCase()).filter(Boolean)]);
 
 // ---------- rows ----------
+let AUTOPAY_ERROR = '';
 async function loadRows() {
+  AUTOPAY_ERROR = '';
   const [main, auto] = await Promise.all([
     sheet('Sheet1', 'select ' + LETTERS.join(',') + ' where F is not null'),
-    autopayRows().catch(() => []),
+    autopayRows().catch((e) => { AUTOPAY_ERROR = String((e && e.message) || e); return []; }),
   ]);
   const autopay = new Set(auto.slice(1).map((r) => (r[0] || '').trim().toLowerCase()).filter(Boolean));
   const g = (r, c) => (r[POS[c]] || '').trim();
@@ -322,7 +324,7 @@ async function handle(request) {
   if (request.method === 'GET') {
     try {
       const [rows, log] = await Promise.all([loadRows(), readLog()]);
-      return json(200, { me, canSend, from: sender(), senders: senderList(), financeCc: financeCc(), ready: { zoho: zohoReady(), gmail: gmailReady(), log: !!store().url }, blockDays: BLOCK_DAYS, log, rows });
+      return json(200, { me, canSend, from: sender(), senders: senderList(), financeCc: financeCc(), ready: { zoho: zohoReady(), gmail: gmailReady(), log: !!store().url }, blockDays: BLOCK_DAYS, log, rows, autopayError: AUTOPAY_ERROR });
     } catch (e) {
       return json(502, { error: 'sheet_unavailable', message: String((e && e.message) || e) });
     }
