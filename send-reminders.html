@@ -220,7 +220,7 @@ function render(){
     $('tb').innerHTML=ents.map(x=>'<tr><td>'+esc(x.l.at.replace('T',' ').slice(0,16))+'</td><td>'+esc(names[x.ent]||x.ent)+'</td><td>'+esc(x.tpl)+'</td><td>'+esc((x.l.by||'').split('@')[0])+'</td><td>'+esc((x.l.to||[]).join(', '))+'</td><td>'+esc((x.l.invoices||[]).join(', '))+'</td></tr>').join('')||'<tr><td colspan="6" class="muted">Nothing sent yet. Test sends are not logged.</td></tr>';
     $('count').textContent=ents.length+' sends logged.';
   }
-  const can=DATA&&SEL.size>0;$('bPrev').disabled=!can;$('bSend').disabled=!(can&&DATA.canSend&&DATA.ready.gmail&&PREVIEWED);
+  const can=DATA&&SEL.size>0;$('bPrev').disabled=!can;$('bSend').disabled=!(can&&DATA.canSend&&DATA.ready.gmail);
 }
 let PREVIEWED=false;
 const invalidate=()=>{PREVIEWED=false;};
@@ -293,14 +293,15 @@ async function run(confirm){
     }else{
       PREVIEWED=false;
       $('out').innerHTML='<div class="card"><b>Result</b>'+j.results.map(i=>'<div>'+(i.ok?'<span class="ok">Sent</span> ':'<span class="bad">Failed</span> ')+esc(i.customer)+' · '+(i.ok?esc(i.to.join(', ')):esc(i.error))+'</div>').join('')+'</div>';
-      $('msg').textContent='';SEL.clear();await load();return;
+      $('msg').textContent='';if(!$('oTest').checked)SEL.clear();await load();return;
     }
   }catch(e){if(e.message!=='sign-in')$('msg').textContent='Failed: '+e.message;}
   render();
 }
 $('bPrev').onclick=()=>run(false);
 $('bSend').onclick=()=>{const n=SEL.size,t=$('oTest').checked;
-  if(confirm(t?('Send '+n+' TEST email(s) to '+me+' only? Customers will not be emailed.'):('Send '+n+' LIVE reminder email(s) to customers now? This cannot be undone.')))run(true);};
+  const warn=PREVIEWED?'':'\n\nYou have not previewed this selection.';
+  if(confirm(t?('Send '+n+' TEST email(s) to '+me+' only? Customers will not be emailed.'):('Send '+n+' LIVE reminder email(s) to customers now? This cannot be undone.'+warn)))run(true);};
 $('oTest').addEventListener('input',()=>{$('testRow').style.borderColor=$('oTest').checked?'var(--warn)':'var(--bad)';$('bSend').textContent=$('oTest').checked?'Send test to me':'Send LIVE to customers';});
 $('bSend').textContent='Send test to me';
 
