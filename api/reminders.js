@@ -136,7 +136,7 @@ async function zohoInvoice(number, entity, wantPdf, wantLink) {
   const list = await zohoJson('/invoices?invoice_number=' + encodeURIComponent(number), org);
   const inv = (list.invoices || []).find((x) => x.invoice_number === number);
   if (!inv) throw new Error(number + ': not found in Zoho Books');
-  if (!(inv.balance > 0) || ['paid', 'void', 'draft'].includes(inv.status)) throw new Error(number + ': Zoho shows ' + inv.status + ', balance ' + inv.balance);
+  if (!(inv.balance > 0) || ['paid', 'void'].includes(inv.status)) throw new Error(number + ': Zoho shows ' + inv.status + ', balance ' + inv.balance);
   let link = '', pdf = null;
   if (wantLink) {
     try {
@@ -299,7 +299,8 @@ async function loadRows() {
     const invoice = g(r, COL.invoice);
     const balance = num(g(r, COL.balance));
     const status = g(r, COL.invStatus).toLowerCase();
-    if (!invoice || !(balance > 0) || g(r, COL.status).toLowerCase() !== 'receivable' || !['overdue', 'sent', 'partially_paid'].includes(status)) continue;
+    // Every invoice with a balance is listed except paid and void (draft, sent, overdue, partially_paid and any other status stay).
+    if (!invoice || !(balance > 0) || ['paid', 'void'].includes(status)) continue;
     const ent = g(r, COL.ent);
     rows.push({
       invoice, ent, customer: g(r, COL.customer), entity: g(r, COL.entity), currency: g(r, COL.currency), total: num(g(r, COL.total)), balance,
