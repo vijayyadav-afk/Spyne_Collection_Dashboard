@@ -36,7 +36,7 @@
 <div id="gate" hidden><div class="gate-card"><b>Send Reminders</b><p id="gateMsg" class="muted">Sign in with your Spyne Google account to continue.</p><div id="gBtn"></div></div></div>
 <div class="wrap">
   <h1>Send Reminders</h1>
-  <p class="sub" id="sub">One consolidated email per customer with every outstanding invoice. Pick a template; Subscription Invoice is for auto-pay customers, the other three skip them.</p>
+  <p class="sub" id="sub">One consolidated email per customer with every outstanding invoice. Pick a template; every template shows every customer with an open invoice (paid and void are left out).</p>
 
   <div id="warn" class="card" hidden></div>
 
@@ -167,7 +167,7 @@ function build(){
   if(!DATA.ready.gmail)w.push('Gmail is not configured on the server, so previews work but sending is off.');
   if(!DATA.ready.zoho)w.push('Zoho Books is not configured, so invoice PDFs and payment links are unavailable.');
   if(!DATA.ready.log)w.push('No Redis store connected: sends will not be logged, so the repeat-send guard is off.');
-  if(!DATA.rows.some(r=>r.autopay))w.push('No auto-pay customers were found, so the Subscription Invoice template has nobody to send to.'+(DATA.autopayError?' Reason: '+DATA.autopayError+'.':' The auto-pay sheet was read but none of its customers have an open invoice.'));
+  if(DATA.autopayError)w.push('The auto-pay list could not be read ('+DATA.autopayError+'), so the auto-pay tag is missing.');
   $('warn').hidden=!w.length;$('warn').innerHTML=w.map(x=>'<div class="warn">'+esc(x)+'</div>').join('');
   render();
 }
@@ -178,7 +178,7 @@ const RAGCLS=r=>({red:'bad',amber:'warn',yellow:'warn',green:'ok'}[(r||'').toLow
 const isSub=()=>$('tpl').value==='subscription';
 function lastOf(c){const l=DATA.log['ent:'+c.ent+':'+$('tpl').value];return l&&l.ok?l:null;}
 /* Friendly / Urgent / Final go to customers who are NOT on auto-pay; Subscription Invoice goes only to auto-pay customers. */
-const wrongKind=c=>isSub()?!c.autopay:c.autopay;
+const wrongKind=c=>false; /* every template shows every customer; auto-pay is only a tag */
 function visible(){
   const q=$('q').value.toLowerCase(),csm=$('fCsm').value,bk=$('fBucket').value,cu=$('fCur').value,hide=$('fHide').checked,rg=$('fRag').value,st=$('fStatus').value;
   let v=CUST.filter(c=>{
@@ -254,7 +254,7 @@ $('upl').onchange=async e=>{
   }catch(err){$('uplMsg').textContent='Could not read the file: '+err.message;}
 };
 $('selVis').onclick=()=>{visible().forEach(c=>{if(c.to.size)SEL.add(c.ent);});invalidate();render();};
-const HINT={friendly:'Polite nudge. Skips auto-pay customers.',urgent:'Firm, overdue wording. Skips auto-pay customers.',final:'Last notice before escalation. Skips auto-pay customers.',subscription:'Invoice notice for auto-pay customers only.'};
+const HINT={friendly:'Polite nudge.',urgent:'Firm, overdue wording.',final:'Last notice before escalation.',subscription:'Subscription invoice notice (auto-pay wording).'};
 $('fromSel').onchange=()=>{invalidate();render();};
 $('tpl').onchange=()=>{SEL.clear();invalidate();$('out').innerHTML='';$('tplHint').textContent=HINT[$('tpl').value];if(DATA)render();};
 $('tplHint').textContent=HINT.friendly;
