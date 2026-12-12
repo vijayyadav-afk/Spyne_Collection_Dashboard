@@ -63,6 +63,14 @@ function csvParse(s) {
 const num = (s) => { const n = parseFloat(String(s || '').replace(/[^0-9.\-]/g, '')); return Number.isFinite(n) ? n : 0; };
 const emails = (s) => [...new Set(String(s || '').split(/[,;\s]+/).map((x) => x.trim().toLowerCase()).filter((x) => /^[^@\s,<>"]+@[^@\s,<>"]+\.[^@\s,<>"]+$/.test(x)))];
 
+// The "Customs on Auto-pay" tab only holds an IMPORTRANGE formula that is stored as text, so it has no data.
+// The real list (EnterprisesID, Customer Name) lives in this other sheet, tab "Customer on auto Pay".
+const AUTOPAY_SHEET = 'https://docs.google.com/spreadsheets/d/1F9A2F5Me0ZR-ZlrBebFtD6xGQM0axDtdHLl1eaGvtXA/gviz/tq?tqx=out:csv&gid=907573870&tq=';
+async function autopayRows() {
+  const r = await fetch(AUTOPAY_SHEET + encodeURIComponent('select A'), { cache: 'no-store' });
+  if (!r.ok) throw new Error('auto-pay sheet responded ' + r.status);
+  return csvParse(await r.text());
+}
 async function sheet(tab, query) {
   const r = await fetch(SHEET + '&sheet=' + encodeURIComponent(tab) + '&tq=' + encodeURIComponent(query), { cache: 'no-store' });
   if (!r.ok) throw new Error('sheet ' + tab + ' responded ' + r.status);
@@ -280,7 +288,7 @@ const senders = () => new Set([OWNER, ...String(env('REMINDER_SENDERS')).split('
 async function loadRows() {
   const [main, auto] = await Promise.all([
     sheet('Sheet1', 'select ' + LETTERS.join(',') + ' where F is not null'),
-    sheet('Customs on Auto-pay', 'select A').catch(() => []),
+    autopayRows().catch(() => []),
   ]);
   const autopay = new Set(auto.slice(1).map((r) => (r[0] || '').trim().toLowerCase()).filter(Boolean));
   const g = (r, c) => (r[POS[c]] || '').trim();

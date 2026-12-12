@@ -167,6 +167,7 @@ function build(){
   if(!DATA.ready.gmail)w.push('Gmail is not configured on the server, so previews work but sending is off.');
   if(!DATA.ready.zoho)w.push('Zoho Books is not configured, so invoice PDFs and payment links are unavailable.');
   if(!DATA.ready.log)w.push('No Redis store connected: sends will not be logged, so the repeat-send guard is off.');
+  if(!DATA.rows.some(r=>r.autopay))w.push('No auto-pay customers were found in the sheet, so the Subscription Invoice template has nobody to send to.');
   $('warn').hidden=!w.length;$('warn').innerHTML=w.map(x=>'<div class="warn">'+esc(x)+'</div>').join('');
   render();
 }
