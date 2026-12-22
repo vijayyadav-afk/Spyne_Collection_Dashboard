@@ -9,13 +9,11 @@ import { cookieEmail } from './_sess.js';
 const SHEET_ID = '10A5kLP9hWZeMaRNbLsplLj43U0YljsreS_c0qDlgfK8';
 const GID = '0';
 const BASE = 'https://docs.google.com/spreadsheets/d/' + SHEET_ID;
-// The columns the dashboard uses (the page matches them by header name); "full" is the whole-sheet fallback.
-// J = outstanding_amount (invoice balance), W = line_total_incl_tax, X = service_start_date, AL = AE Name.
-const COLS = 'select A,C,D,E,F,G,H,J,K,M,N,W,X,Z,AC,AD,AE,AF,AG,AH,AI,AJ,AL,AM,AN';
 const SOURCES = {
-  data: BASE + '/gviz/tq?tqx=out:csv&gid=' + GID + '&tq=' + encodeURIComponent(COLS),
+  /* the whole export, because the trimmed query obeys any filter left on in the sheet and drops the hidden rows */
+  data: BASE + '/export?format=csv&gid=' + GID,
   full: BASE + '/export?format=csv&gid=' + GID,
-  probe: BASE + '/gviz/tq?tqx=out:csv&gid=' + GID + '&tq=' + encodeURIComponent('select count(E), sum(AH)'),
+  probe: BASE + '/gviz/tq?tqx=out:csv&gid=' + GID + '&tq=' + encodeURIComponent('select count(E), sum(AH), sum(J)'),
   autopay: BASE + '/export?format=csv&gid=1196397351',
   // Manual remarks and expected dates kept in a separate sheet (tab gid 0), imported once into the shared remarks.
   remarks: 'https://docs.google.com/spreadsheets/d/1r9AU3T3nJomNiLEC3_jOOYP52lepXYfXZ5Ax7szQAx4/export?format=csv&gid=0',
