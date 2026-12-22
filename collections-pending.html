@@ -646,7 +646,7 @@ function svcStamp(s){
   const t=Date.parse(s);return isNaN(t)?0:t;
 }
 const svcLbl=t=>{if(!t)return '—';const d=new Date(t);return ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'][d.getUTCMonth()]+"'"+String(d.getUTCFullYear()).slice(2);};
-const REQUIRED=['cust','inr','aging','spoc'];
+const REQUIRED=['cust','inr','aging','spoc','osAmt'];   /* without the invoice balance the totals would be wrong, so say so instead */
 
 /* The sheet repeats an invoice's amounts on each of its lines, and they can be the billed amounts rather than
    what is still unpaid. The invoice's own balance (outstanding_amount) is the truth: count it once per invoice,
@@ -683,7 +683,7 @@ function buildRows(text,label){
   const idx={};
   for(const k in WANT) for(const a of WANT[k]){const j=low.indexOf(a);if(j>-1){idx[k]=j;break;}}
   const missing=REQUIRED.filter(k=>idx[k]===undefined);
-  if(missing.length) throw new Error('missing column(s): '+missing.join(', '));
+  if(missing.length) throw new Error('missing column(s): '+missing.map(k=>k==='osAmt'?'outstanding_amount':k).join(', '));
 
   /* Guard against the truncated exports Google occasionally returns: every
      record should have the header's field count. */
