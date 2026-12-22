@@ -631,7 +631,9 @@ const WANT={
   acctStatus:['accouunt status','account status','account_status','acccount status'],
   autopay:['auto_pay','autopay','auto pay','mapping'],
   svcStart:['service_start_date','service start date'],
-  ae:['ae name','ae_name']
+  ae:['ae name','ae_name'],
+  osAmt:['outstanding_amount','outstanding amount','balance due'],
+  lineAmt:['line_total_incl_tax','line total incl tax']
 };
 /* service start date -> timestamp (0 when blank or unreadable); shown as Mon'YY */
 function svcStamp(s){
@@ -646,6 +648,28 @@ function svcStamp(s){
 const svcLbl=t=>{if(!t)return '—';const d=new Date(t);return ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'][d.getUTCMonth()]+"'"+String(d.getUTCFullYear()).slice(2);};
 const REQUIRED=['cust','inr','aging','spoc'];
 
+/* The sheet repeats an invoice's amounts on each of its lines, and they can be the billed amounts rather than
+   what is still unpaid. The invoice's own balance (outstanding_amount) is the truth: count it once per invoice,
+   shared across that invoice's lines in proportion to the line amounts. */
+function applyBalances(rows){
+  const med=a=>{a.sort((x,y)=>x-y);return a.length?a[Math.floor(a.length/2)]:0;};
+  const k=med(rows.filter(r=>r.usd>0&&r.inr>0).map(r=>r.inr/r.usd));     /* INR per USD used by the sheet */
+  if(!k)return;
+  const fx={},seen={};                                                     /* USD per 1 unit of invoice currency */
+  rows.forEach(r=>{const c=r.ccy.toUpperCase();if(r.lineAmt>0&&r.finalUsd>0)(seen[c]||(seen[c]=[])).push(r.finalUsd/r.lineAmt);});
+  Object.keys(seen).forEach(c=>fx[c]=med(seen[c]));
+  fx.USD=1;fx.INR=1/k;
+  const inv=new Map();
+  rows.forEach(r=>{if(!r.invNo)return;const id=r.invNo+'|'+r.cust;if(!inv.has(id))inv.set(id,[]);inv.get(id).push(r);});
+  inv.forEach(list=>{
+    const raw=list.find(r=>r.bal!==''),rate=raw&&fx[raw.ccy.toUpperCase()];
+    if(!raw||!rate)return;                                                 /* no balance or unknown currency: leave as is */
+    const bal=numOf(raw.bal),usd=bal*rate,inr=raw.ccy.toUpperCase()==='INR'?bal:usd*k;
+    let w=list.map(r=>Math.max(0,r.usd)),t=w.reduce((a,b)=>a+b,0);
+    if(!t){w=list.map(()=>1);t=list.length;}
+    list.forEach((r,i)=>{r.usd=usd*w[i]/t;r.inr=inr*w[i]/t;});
+  });
+}
 function buildRows(text,label){
   const g=parseCSV(text);
   if(g.length<3) throw new Error('that file has almost no rows in it');
@@ -696,11 +720,13 @@ function buildRows(text,label){
       svcTs:svcStamp(pick(r,'svcStart','')),
       ae:cln(pick(r,'ae','')),
       autopay:/autopay/i.test(cln(pick(r,'autopay','')))?1:0,
-      payLbl:/autopay/i.test(cln(pick(r,'autopay','')))?'Autopay':'Manual'
+      payLbl:/autopay/i.test(cln(pick(r,'autopay','')))?'Autopay':'Manual',
+      bal:cln(pick(r,'osAmt','')), lineAmt:numOf(pick(r,'lineAmt',0))
     });
   }
   if(!rows.length) throw new Error('no usable rows found');
   if(rows.length<50) throw new Error('only '+rows.length+' rows came back — the export looks truncated, try again');
+  applyBalances(rows);
   rows.forEach(r=>r.note=NOTES[r.cust]||'');
   return {rows,ragged,label};
 }

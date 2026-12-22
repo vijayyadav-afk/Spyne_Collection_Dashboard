@@ -10,8 +10,8 @@ const SHEET_ID = '10A5kLP9hWZeMaRNbLsplLj43U0YljsreS_c0qDlgfK8';
 const GID = '0';
 const BASE = 'https://docs.google.com/spreadsheets/d/' + SHEET_ID;
 // The columns the dashboard uses (the page matches them by header name); "full" is the whole-sheet fallback.
-// X = service_start_date, AL = AE Name.
-const COLS = 'select A,C,D,E,F,G,H,K,M,N,X,Z,AC,AD,AE,AF,AG,AH,AI,AJ,AL,AM,AN';
+// J = outstanding_amount (invoice balance), W = line_total_incl_tax, X = service_start_date, AL = AE Name.
+const COLS = 'select A,C,D,E,F,G,H,J,K,M,N,W,X,Z,AC,AD,AE,AF,AG,AH,AI,AJ,AL,AM,AN';
 const SOURCES = {
   data: BASE + '/gviz/tq?tqx=out:csv&gid=' + GID + '&tq=' + encodeURIComponent(COLS),
   full: BASE + '/export?format=csv&gid=' + GID,
