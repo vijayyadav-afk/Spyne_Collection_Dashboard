@@ -732,7 +732,7 @@ function buildRows(text,label){
 }
 
 /* ---------------- state ---------------- */
-let ALL=[], provText='', ragged=0;
+let ALL=[], provText='', ragged=0, settled=0;
 const F={q:'',remark:new Set(),region:new Set(),am:new Set(),spoc:new Set(),product:new Set(),acct:new Set(),band:new Set(),pay:new Set(),custSet:new Set()};
 function isOn(a,k){return !!a&&(typeof a==='string'?a===k:a.has(k));}
 function anyOn(a){return !!a&&(typeof a==='string'?!!a:a.size>0);}
@@ -1352,6 +1352,7 @@ function renderProv(){
     'Source <b>Zoho Item Level Invoice Data</b> · tab <b>Data</b> · '+provText+
     ' · <b>'+ALL.length+'</b> invoice lines, <b>'+uniqCount(ALL,r=>r.invNo)+'</b> invoices, <b>'+
     uniqCount(ALL,ENT)+'</b> customers · outstanding in <b>INR</b>'+
+    (settled?' · <span style="color:var(--b4)">'+settled+' settled lines (nil balance) left out</span>':'')+
     (ragged?' · <span style="color:var(--b4)">'+ragged+' malformed rows skipped</span>':'');
   const bits=[];
   if(F.pay.size===1)bits.push(F.pay.has('auto')?'autopay only':'manual only');
@@ -1522,13 +1523,20 @@ const typing=()=>document.activeElement&&/^(input|select|textarea)$/i.test(docum
 
 function applyText(text,label){
   const {rows,ragged:rg}=buildRows(text,label);
-  /* not-yet-due lines (negative aging days) are out of scope for collections */
-  ALL=rows.filter(r=>r.aging>=0); ragged=rg;
+  /* Out of scope for a pending-collections view: lines not yet due (negative aging days), and lines
+     whose balance has gone to zero - paid, credited or written off, so there is nothing left to chase. */
+  const due=rows.filter(r=>r.aging>=0);
+  const open=due.filter(r=>r.usd>0||r.inr>0);
+  /* If every due line reads zero the balance column is wrong, not the book: say so and keep the last
+     good read rather than showing an empty board to the collections team. */
+  if(due.length&&!open.length)
+    throw new Error('every due line came back with a zero balance - the outstanding column looks wrong');
+  ALL=open; settled=due.length-open.length; ragged=rg;
   provText=label+' at <b>'+new Date().toLocaleString('en-GB',
     {day:'2-digit',month:'short',hour:'2-digit',minute:'2-digit'})+'</b>';
   if(drawPend.clearCol)drawPend.clearCol();
   syncFilters(); renderAll();
-  return rows.length;
+  return ALL.length;
 }
 async function refreshLive(){
   if(liveBusy)return;
